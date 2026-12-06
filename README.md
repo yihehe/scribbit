@@ -9,7 +9,7 @@ then get back to work. Plain-text files, rich Markdown, and no cloud required.
 ![Rendered preview of Scribbit opening from the notch, typing a short note, and closing](Docs/Images/scribbit-demo.gif)
 
 *Rendered workflow preview using Scribbit's geometry, motion profile, and frog
-artwork, with the optional resting-notch indicator enabled and open-footer
+artwork, with the resting-notch frog wing and open-footer
 branding. Sample text and pointer are illustrative.
 [View the still image](Docs/Images/scribbit-demo.png).*
 
@@ -97,7 +97,6 @@ target, not the symlink itself. Create does not truncate an existing file.
 | Settings → Hover to open | Persisted 0–1000 ms entry delay in 50 ms steps; default 100 ms |
 | Expanded section → Editor mode | Switch between editable rich Markdown and source; conversion failure keeps the current draft |
 | Settings → Launch at Login | Enables/disables macOS Service Management registration |
-| Settings → Show frog beside notch | Optional frog-and-pencil mark inside a black extension connected to the camera; off by default |
 
 The open note keeps a small frog-and-pencil **Scribbit** mark at bottom-left,
 including when the information section is collapsed. It shares the existing
@@ -127,7 +126,7 @@ names, On/Off state, and help text remain available.
 Long paths use two lines/middle truncation and expose the complete path as help
 and accessible text. The collapsed footer keeps the frog/Scribbit mark and
 centered chevron visible. File actions,
-login, indicator, animation speed, hover delay, About, and Quit live in the native transient popup.
+login, animation speed, hover delay, About, and Quit live in the native transient popup.
 Opening it inhibits automatic note dismissal while interacting with settings.
 Escape first dismisses settings, then a second Escape saves and closes the note.
 About contains the app icon, name, version, Close, and the deliberately tucked-away
@@ -268,7 +267,7 @@ as proof of lightweight whole-app performance.
 The app has no analytics, telemetry, cloud service, or automatic uploads.
 Development outputs and test fixtures stay inside the project directory.
 At runtime the installed app stores **only a file-location
-bookmark, login-offer flag, indicator preference, animation speed, and hover delay** in macOS UserDefaults
+bookmark, login-offer flag, animation speed, and hover delay** in macOS UserDefaults
 under `com.stephenhe.Scribbit`; note contents live in the selected file and RAM,
 plus any explicit Save a Copy destination. macOS also owns login registration.
 No Accessibility, Input Monitoring, or Screen Recording permission is requested:

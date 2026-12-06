@@ -31,10 +31,8 @@ struct HoverSettingsTests {
     @Test @MainActor func hoverPreferenceDoesNotChangeOtherSettings() {
         let settings = AppSettings(isolated: true)
         settings.animationSpeed = 1.75
-        settings.indicator = true
         settings.hoverDelay = 0.5
         #expect(settings.animationSpeed == 1.75)
-        #expect(settings.indicator)
         settings.animationSpeed = 2
         #expect(settings.hoverDelay == 0.5)
         #expect(!settings.didOfferLogin)

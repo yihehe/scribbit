@@ -10,8 +10,8 @@ the sample note, caret, chevron and pointer are a documentation fixture; no live
 NSTextView, user note, desktop or OS pointer is captured. The open footer uses
 the existing committed frog-and-pencil PNG and the footer-branding style:
 a 14-point frog, 5-point gap and 11-point medium Scribbit wordmark,
-inset 16 points from the leading edge. The optional resting-notch indicator is
-enabled for this demo, though off by default in the app. Its left wing and
+inset 16 points from the leading edge. The resting-notch frog wing is
+always shown, as in the app. Its left wing and
 14-point frog use the shared indicator geometry; opening/collapse use the shared
 asymmetric endpoints and horizontal spring offset, with the resting icon hidden
 during the transition as in production. It does not establish

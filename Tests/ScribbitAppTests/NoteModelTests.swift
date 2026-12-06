@@ -122,11 +122,10 @@ final class NoteModelTests {
         settings.imageFolderBookmarks = [Data([3, 4])]
         #expect(settings.imageFolderBookmarks == [Data([3, 4])])
         settings.didOfferLogin = true
-        settings.indicator = true
         settings.animationSpeed = 1.75
         settings.hoverDelay = 0.9
         settings.reset()
-        #expect(settings.bookmark == nil && !settings.didOfferLogin && !settings.indicator)
+        #expect(settings.bookmark == nil && !settings.didOfferLogin)
         #expect(settings.imageFolderBookmarks.isEmpty)
         #expect(settings.animationSpeed == 1 && settings.hoverDelay == HoverDelay.defaultValue)
         settings.reset() // Idempotent.
@@ -166,12 +165,11 @@ final class NoteModelTests {
     }
     @Test @MainActor func popupViewStateHasNoPreferencePersistence() {
         let popup = SettingsPopupState()
-        #expect(!popup.indicator && !popup.launchAtLogin && !popup.loginRequiresApproval)
-        popup.indicator = true
+        #expect(!popup.launchAtLogin && !popup.loginRequiresApproval)
         popup.launchAtLogin = true
         popup.loginRequiresApproval = true
         let fresh = SettingsPopupState()
-        #expect(!fresh.indicator && !fresh.launchAtLogin && !fresh.loginRequiresApproval)
+        #expect(!fresh.launchAtLogin && !fresh.loginRequiresApproval)
     }
     @Test @MainActor func viewportSurvivesSavedEditsAndHiddenBufferRelease() async {
         let store = TestStore()
@@ -475,13 +473,10 @@ final class NoteModelTests {
     @Test @MainActor func testIsolatedSettingsHaveNoPersistenceDependency() {
         let settings = AppSettings(isolated: true)
         expectNil(settings.bookmark)
-        expectFalse(settings.indicator)
         expectFalse(settings.didOfferLogin)
         settings.bookmark = Data([1, 2, 3])
-        settings.indicator = true
         settings.didOfferLogin = true
         expectEqual(settings.bookmark, Data([1, 2, 3]))
-        expectTrue(settings.indicator)
         expectTrue(settings.didOfferLogin)
         let fresh = AppSettings(isolated: true)
         expectNil(fresh.bookmark)

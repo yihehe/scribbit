@@ -119,7 +119,7 @@ handles Escape only. When closed, reentry is suppressed until the pointer leaves
 the trigger. A dwell callback rechecks both display availability and pointer
 position; a hover read rechecks eligibility again before showing; screen reconfiguration cancels pending dwell.
 
-Dialogs and the transient settings popup inhibit automatic close. The optional left-wing indicator uses the same contour and ignores mouse events;
+Dialogs and the transient settings popup inhibit automatic close. The always-shown left-wing frog indicator uses the same contour and ignores mouse events;
 the same mouse monitor includes its contour in the hover target. It is removed
 when the editor opens. No NSStatusItem is allocated. Reopening the running app
 through Finder/Spotlight reveals the surface as a non-hover alternative. The
@@ -179,7 +179,7 @@ pin/preview icon buttons; those editing modes are not preference checkboxes.
 Their selected fill/tint and accessible On/Off state show the current mode.
 Command-comma can use the always-visible native chevron as a fallback anchor when
 collapsed, so it needs neither a hidden gear nor asynchronous layout retry.
-The controller refreshes indicator/login state when the popup opens and after
+The controller refreshes login state when the popup opens and after
 changes. `NSApp.mainMenu` remains for standard editing/keyboard actions; it is not
 a persistent system menu-bar status item.
 
@@ -240,7 +240,7 @@ animation frames. `NativeSnapshot` applies the shared contour to GUI-test images
 
 The native source/fallback editor uses no third-party packages. Supported Markdown
 and untitled drafts normally use bundled Milkdown with one Rich/Source toggle. File bookmarks,
-speed and indicator preferences belong to the app's own settings domain.
+speed and hover preferences belong to the app's own settings domain.
 macOS 14 is the minimum.
 
 `NoteTextView` subclasses NSTextView solely to implement `insertBacktab:`. The
@@ -275,7 +275,7 @@ is part of reset.
 | --- | --- |
 | NoteSession | Explicit confirmed discard clears URL/source/baseline and the store snapshot, cancels observations, with no disk read/write |
 | NoteModel | Clears note identity, dirty source, errors, selection, viewport and fingerprint; opens blank untitled mode |
-| AppSettings | Removes only noteBookmark, didOfferLogin, showNotchIndicator, animationSpeed and hoverDelay; never removes the defaults domain |
+| AppSettings | Removes only its owned keys (noteBookmark, imageFolderBookmarks, didOfferLogin, the retired showNotchIndicator, animationSpeed and hoverDelay); never removes the defaults domain |
 | Controller | Releases scoped access, cancels pending hover tasks, resets hover/pin/preview state, restores animation/hover defaults and clears native undo history |
 | Login | Production explicitly unregisters an enabled/pending login item; isolated mode never calls ServiceManagement |
 | Presentation | Returns to focused editable blank notepad immediately, without restart |

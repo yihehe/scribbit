@@ -72,7 +72,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var testPointer: CGPoint?
     private var pointerLocation: CGPoint { isolated ? testPointer ?? NSEvent.mouseLocation : NSEvent.mouseLocation }
     private var bookmark: Data? { settings.bookmark }
-    private var indicatorEnabled: Bool { settings.indicator }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -191,7 +190,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if panel.isVisible { trackOpenPointer() }
     }
     private func refreshPopupState() {
-        popupState.indicator = indicatorEnabled
         popupState.launchAtLogin = permitsSystemSettings && SMAppService.mainApp.status == .enabled
         popupState.loginRequiresApproval = permitsSystemSettings && SMAppService.mainApp.status == .requiresApproval
     }
@@ -223,7 +221,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             },
             close: { [weak self] in self?.closeAction() },
             loginChanged: { [weak self] in self?.toggleLogin() },
-            indicatorChanged: { [weak self] in self?.toggleIndicator() },
             speedChanged: { [weak self] rate in self?.setAnimationSpeed(rate) },
             hoverDelayChanged: { [weak self] delay in self?.setHoverDelay(delay) },
             about: { [weak self] in self?.about() },
@@ -264,7 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private func target(at point: CGPoint) -> Int? {
         NSScreen.screens.indices.first { index in
             let g = geometry(NSScreen.screens[index])
-            return g.triggerContains(point) || (indicatorEnabled && g.indicatorContains(point))
+            return g.triggerContains(point) || g.indicatorContains(point)
         }
     }
     private func installMonitors() {
@@ -408,7 +405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if fromHover, let destination {
             let current = geometry(destination)
             let stillInside = current.triggerContains(self.pointerLocation)
-                || (indicatorEnabled && current.indicatorContains(self.pointerLocation))
+                || current.indicatorContains(self.pointerLocation)
             if !stillInside {
                 _ = await model.close()
                 return
@@ -418,7 +415,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if let richEditor, model.isUntitled, !richEditor.active {
             await model.prepareEditor { await richEditor.prepare(source: model.text, url: nil) }
         }
-        presenter.showsRestingWing = indicatorEnabled
         if let destination { presenter.configure(geometry(destination)) }
         indicators.forEach { $0.orderOut(nil) }
         openedByHover = fromHover
@@ -750,14 +746,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if state == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
         else { setLogin(enabled: state != .enabled, reportError: true) }
     }
-    @objc private func toggleIndicator() {
-        settings.indicator = !indicatorEnabled
-        refreshPopupState(); refreshIndicators()
-    }
     private func refreshIndicators() {
         indicators.forEach { $0.orderOut(nil) }; indicators.removeAll()
-        presenter.showsRestingWing = indicatorEnabled
-        guard indicatorEnabled, !panel.isVisible else { return }
+        guard !panel.isVisible else { return }
         for screen in NSScreen.screens {
             let layout = geometry(screen)
             let indicator = NSPanel(contentRect: layout.indicator, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -1211,14 +1202,11 @@ extension AppDelegate {
         try check(!conflict && panel.isVisible && model.isOpen, "Shell hid after failed save")
         await model.reload()
         _ = await closeNote()
-        toggleIndicator()
-        try check(indicators.count == NSScreen.screens.count, "Indicator count did not follow displays")
+        try check(indicators.count == NSScreen.screens.count, "Resting frog did not appear on every display")
         for (indicator, display) in zip(indicators, NSScreen.screens) {
             try check(indicator.frame == geometry(display).indicator && indicator.ignoresMouseEvents,
                       "Left wing did not follow display geometry or became click-intercepting")
         }
-        toggleIndicator()
-        try check(indicators.isEmpty, "Indicator toggle did not remove windows")
         let rapidOpen = Task { await openNote() }
         try await waitForSmoke { self.presenter.phase == .expanding }
         let rapidClose = await closeNote()

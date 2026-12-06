@@ -1,8 +1,9 @@
 # Closed-state left notch wing
 
-The optional frog-and-pencil mark sits inside **one continuous black notch silhouette**, not
-a separate floating icon. Enable **Show frog beside notch** in the gear's
-settings popup. This preference is off by default.
+The frog-and-pencil mark sits inside **one continuous black notch silhouette**, not
+a separate floating icon. It is always shown while the note is closed; the
+former "Show frog beside notch" setting was removed so the hover target is
+discoverable on first launch.
 
 | Property | Behavior |
 | --- | --- |
