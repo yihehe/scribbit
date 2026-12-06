@@ -228,7 +228,7 @@ final class SmokeTestDelegate: NSObject, NSApplicationDelegate {
         presenter.animationSpeed = 2
         let fast = Task { await presenter.reveal(takeFocus: false, reduceMotion: false) }
         while !presenter.isTransitioning { await Task.yield() }
-        let normalPlan = NotchMotion.Plan(from: geometry.collapsedSize, to: geometry.expandedSize)
+        let normalPlan = NotchMotion.Plan(from: geometry.restingSize(showsWing: presenter.showsRestingWing), to: geometry.expandedSize)
         try require(abs((presenter.shapeAnimation?.duration ?? 0) - normalPlan.duration / 2) < 0.001, "2x did not scale the silhouette clock")
         try require(presenter.opacityAnimation?.duration == 0.225, "2x did not scale content reveal")
         presenter.animationSpeed = 0.5

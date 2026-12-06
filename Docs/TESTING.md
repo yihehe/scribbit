@@ -195,7 +195,7 @@ These are not claimed as passed by unit tests or screenshots.
 | Rename/move | Close, move selected file, reopen | Bookmark resolves move or actionable error, never empty replacement |
 | Display changes | Move across displays; disconnect display while editing | Panel stays reachable; edits retained |
 | Spaces/full screen | Hover in another Space/full-screen app | Panel visible and correctly placed; no overlay over camera |
-| Indicator | Toggle left wing on/off, try crowded menu bar, both display types | Pencil joins the camera on the left with no gap; morph starts/ends at the wing; clicks pass through |
+| Indicator | Check the left wing on a crowded menu bar and both display types | Pencil joins the camera on the left with no gap; morph starts/ends at the wing; clicks pass through |
 | Login | Install stable signed bundle, enable, approve System Settings, log out/in | App starts with selected file remembered and editor closed |
 | Disabled login | Disable in System Settings, relaunch app | App does not re-enable automatically |
 | Sleep/wake | Edit, sleep/wake, reopen | Best-effort save; verify actual bytes before trusting this path |

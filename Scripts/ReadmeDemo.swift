@@ -28,7 +28,7 @@ struct ReadmeDemo {
         frog = image
         let destination = URL(fileURLWithPath: CommandLine.arguments[1])
         let preview = URL(fileURLWithPath: CommandLine.arguments[2])
-        // Demonstrate the existing optional resting indicator enabled.
+        // The resting frog wing is always shown.
         let start = geometry.restingSize(showsWing: true)
         let end = geometry.expandedSize
         let opening = NotchMotion.Plan(from: start, to: end)

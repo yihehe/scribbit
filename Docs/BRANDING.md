@@ -20,9 +20,8 @@ size. The notch view explicitly tints white. The 18-point resource remains
 available, but the app no longer creates a persistent menu-bar status item.
 There is no runtime SVG parser or new runtime dependency.
 
-The popup label is “Show frog beside notch”. The existing preference key
-and default-off behavior are unchanged. That preference controls only the closed
-notch wing, not the footer. The wing geometry, hover target, animation, editor
+The closed-notch frog wing is always shown; there is no setting for it. It is
+separate from the footer branding. The wing geometry, hover target, animation, editor
 and file behavior are unchanged.
 
 ## Open-surface identity

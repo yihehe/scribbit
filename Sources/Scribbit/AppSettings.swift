@@ -10,6 +10,8 @@ final class AppSettings {
     init(isolated: Bool) { defaults = isolated ? nil : .standard }
     private func value(_ key: String) -> Any? { defaults?.object(forKey: key) ?? memory[key] }
     /// Only Scribbit-owned keys. Never remove an entire defaults domain.
+    /// showNotchIndicator is retired (the frog is always shown); Reset still
+    /// clears a value left by older versions.
     func reset() {
         for key in ["noteBookmark", "imageFolderBookmarks", "didOfferLogin", "showNotchIndicator", "animationSpeed", "hoverDelay"] {
             if let defaults { defaults.removeObject(forKey: key) }
@@ -33,10 +35,6 @@ final class AppSettings {
     var didOfferLogin: Bool {
         get { value("didOfferLogin") as? Bool ?? false }
         set { set(newValue, key: "didOfferLogin") }
-    }
-    var indicator: Bool {
-        get { value("showNotchIndicator") as? Bool ?? false }
-        set { set(newValue, key: "showNotchIndicator") }
     }
     var animationSpeed: Double {
         get { AnimationSpeed.normalized(value("animationSpeed") as? Double ?? 1) }

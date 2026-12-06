@@ -15,7 +15,8 @@ final class NotchPresenter {
     private var transitionTask: Task<Void, Never>?
     private var generation = 0
     var animationSpeed = 1.0
-    var showsRestingWing = false
+    /// The frog wing is always shown in production; harnesses may turn it off.
+    var showsRestingWing = true
     var isTransitioning: Bool { phase == .expanding || phase == .collapsing }
 
     /// The caller supplies window/focus policy; presentation has no note dependency.

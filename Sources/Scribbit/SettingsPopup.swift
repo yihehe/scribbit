@@ -5,7 +5,6 @@ import ScribbitCore
 /// View state only. AppSettings and Service Management remain controller-owned.
 @MainActor
 final class SettingsPopupState: ObservableObject {
-    @Published var indicator = false
     @Published var launchAtLogin = false
     @Published var loginRequiresApproval = false
 }
@@ -36,7 +35,6 @@ struct SettingsPopupView: View {
     let saveCopy: () -> Void
     let close: () -> Void
     let loginChanged: () -> Void
-    let indicatorChanged: () -> Void
     let speedChanged: (Double) -> Void
     let hoverDelayChanged: (Double) -> Void
     let about: () -> Void
@@ -78,8 +76,6 @@ struct SettingsPopupView: View {
                 Text("macOS requires approval before Scribbit can launch at login.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Toggle("Show frog beside notch", isOn: Binding(
-                get: { settings.indicator }, set: { _ in indicatorChanged() }))
             HStack {
                 Text("Animation speed")
                 Spacer()
