@@ -1,15 +1,17 @@
 {
   "version": 1,
   "sha256": {
-    "WebEditor/Milkdown/editor.js": "c2b11d179a8cd915a4bb21dc9fcf4eac4d6875acd4f1f0ae4136e6807fbbe3cc",
+    "WebEditor/Milkdown/editor.js": "0814cd62eea3eccf4847adfc38d25d7bad025427c808e7e5b7c035524e50475a",
     "WebEditor/Milkdown/markdown-whitespace.js": "f33d8d6caf35fb24a4e2fcb0fffdcab56dce922fdb3da1efacd21903bc2fa151",
-    "WebEditor/Milkdown/style.css": "bb5c30a12884245e2f393048e4e72ddd4e49387cce066f4e540e5491bb3a704a",
+    "WebEditor/Milkdown/markdown-images.js": "c9e3abd33f97741380ac8015aa4c2c80d0e0c7dfe869de8af16644d16dc21063",
+    "WebEditor/Milkdown/image-import.js": "cf9fc9d75427ded819bd174be91fb1b75a48c1c879295042c07953505a8364fc",
+    "WebEditor/Milkdown/style.css": "c1dfb7cc387546a31fa473a8f6b44a001f7becf5e73476ed0d06c9c8203bf4fe",
     "WebEditor/Milkdown/package.json": "1788bc1722cb8b31e0dbb37fa7ad3b3f8a4efcfbe62e01262ec9208a5682c746",
     "WebEditor/Milkdown/package-lock.json": "4bcda8169bc89765125d94eccb4a2dabe3759ea7200547687a909e2a6c8cc93a",
-    "WebEditor/Milkdown/build.mjs": "06c8841b4f48efdc4d8f0001640bc94f5d4d65de2d488e03e7f5d51fec458d91",
-    "Sources/Scribbit/Resources/MilkdownIndex.html": "52929645314e4b61d75dc30002d8c3380d652ce72ca0b5e13ddb23fc658af88f",
-    "Sources/Scribbit/Resources/MilkdownEditor.js": "b276edd29cf8dca95603000b470544589fcd2ac784124db1fb64f25fcd87e7d7",
-    "Sources/Scribbit/Resources/MilkdownStyle.css": "34a20e84bae64adea49e48eeb605d30038fe3840aee1cb15f9144642b56c0279",
+    "WebEditor/Milkdown/build.mjs": "a6d819ce5ee9c1d2bd5de9b100023ba7c466c1241236daf7ba7ebfa2429fb46e",
+    "Sources/Scribbit/Resources/MilkdownIndex.html": "37f390622b72814ee2b8f8832c205b4c74128ae8d923c90c0d8589d26817b5e8",
+    "Sources/Scribbit/Resources/MilkdownEditor.js": "92cc862102e4c6fe7dc006adc7b7b5a70a612db3d2017f4b15d4ce696a357278",
+    "Sources/Scribbit/Resources/MilkdownStyle.css": "c339d27c760050e569019df845078d22051cb66965d1d193a1a06c47c31a25b2",
     "Sources/Scribbit/Resources/MilkdownNotices.txt": "755ca72c7064b68528f1adf2a4997e8555ad2edca4b73148b521642839240120"
   }
 }

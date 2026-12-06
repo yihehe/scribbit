@@ -86,8 +86,17 @@ final class SmokeTestDelegate: NSObject, NSApplicationDelegate {
         // Queue into this application only: exercise native key bindings and event undo boundaries, never an OS-global event.
         NSApp.postEvent(backtab, atStart: false)
         await settle()
-        try require(model.text == original && textView.selectedRange() == NSRange(location: end, length: 0),
-                    "Shift-Tab failed: textRestored=\(model.text == original), selection=\(textView.selectedRange()), expectedCaret=\(end)")
+        let routedBacktabPassed=model.text == original && textView.selectedRange() == NSRange(location:end,length:0)
+        if !routedBacktabPassed {
+            // Diagnostic only: retain failure of the app-local key route even
+            // if the public command works directly. Never log buffer content or
+            // inspect ambient keyboard/clipboard events to diagnose a fixture.
+            let routeState="nativeLength=\(textView.string.utf16.count), modelLength=\(model.text.utf16.count), equal=\(textView.string == model.text), selection=\(textView.selectedRange()), expectedCaret=\(end), appActive=\(NSApp.isActive), frontmost=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil"), key=\(textView.window?.isKeyWindow == true), expectedKeyWindow=\(NSApp.keyWindow === textView.window), responderMatches=\(textView.window?.firstResponder === textView.view), editable=\(textView.isEditable), marked=\(textView.view.hasMarkedText())"
+            textView.doCommand(by:#selector(NSResponder.insertBacktab(_:)))
+            await settle()
+            throw NSError(domain:"SmokeTest",code:1,userInfo:[NSLocalizedDescriptionKey:
+                "Shift-Tab app-local key route failed: \(routeState), directCommandRestored=\(model.text == original)."])
+        }
         textView.undoManager?.undo()
         await settle()
         try require(model.text == original + "\t", "Unindent undo failed: modelLength=\(model.text.utf16.count), editorLength=\(textView.string.utf16.count), expectedLength=\(end + 1)")

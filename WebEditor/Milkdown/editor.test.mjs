@@ -13,7 +13,7 @@ const html = await readFile(
   "../../Sources/Scribbit/Resources/MilkdownIndex.html",
   "utf8",
 );
-async function setup(source = "Hello\n") {
+async function setup(source = "Hello\n", options = {}) {
   const dom = new JSDOM(html.replace(/<script.*?<\/script>/s, ""), {
     url: "scribbit-milkdown://editor/MilkdownIndex.html?token=fixture-token&test=1",
     runScripts: "outside-only",
@@ -28,10 +28,12 @@ async function setup(source = "Hello\n") {
     unobserve() {}
     disconnect() {}
   };
+  win.imageObserverFixtures=[];
   win.IntersectionObserver = class {
-    observe() {}
+    constructor(callback){this.callback=callback;win.imageObserverFixtures.push(this);}
+    observe(target) {this.target=target;}
     unobserve() {}
-    disconnect() {}
+    disconnect() {this.disconnected=true;}
   };
   win.matchMedia = () => ({
     matches: false,
@@ -59,7 +61,7 @@ async function setup(source = "Hello\n") {
     messages.some((m) => m.type === "ready"),
     JSON.stringify(messages),
   );
-  win.scribbit.load({ generation: "generation-1", source, readOnly: false });
+  win.scribbit.load({ generation: "generation-1", source, readOnly: false, ...options });
   const loaded = messages.findLast((m) => m.type === "loaded");
   return {
     dom,
@@ -1771,5 +1773,657 @@ test("slash menu still opens and runs real bullet, task and code-block actions",
     } finally {
       f.close();
     }
+  }
+});
+
+test("public image schema preserves independent attrs without enabling import", async () => {
+  const f = await setup();
+  try {
+    // Shared, hand-authored expectations; these are proof-only, not claims of
+    // must-save GUI support before native lifecycle/admission is enabled.
+    const cases = fixtures.imageProof.map(fixture => [fixture.source, fixture.image]);
+    for (const [source, expected] of cases) {
+      const doc = f.api.parse(source), images = [];
+      doc.descendants((node) => { if (node.type.name === 'image') images.push(node); });
+      assert.equal(images.length, 1);
+      assert.deepEqual({...images[0].attrs}, expected);
+      assert.equal(images[0].type.spec.draggable, false);
+      const serialized = f.api.crepe.editor.action(ctx => ctx.get('serializer')(doc));
+      const reopened = f.api.parse(serialized), actual = [];
+      reopened.descendants(node => { if (node.type.name === 'image') actual.push({...node.attrs}); });
+      assert.deepEqual(actual, [expected]);
+      assert.ok(f.api.sameExportDocument(doc.toJSON(), reopened.toJSON()));
+      if (source.startsWith('- ')) {
+        for (const tree of [doc, reopened]) {
+          assert.equal(tree.firstChild.type.name, 'bullet_list');
+          const paragraph = tree.firstChild.firstChild.firstChild;
+          assert.equal(paragraph.firstChild.text, 'before');
+          assert.equal(paragraph.firstChild.marks[0].type.name, 'strong');
+          assert.equal(paragraph.lastChild.text, 'after');
+          assert.equal(paragraph.lastChild.marks[0].type.name, 'emphasis');
+        }
+      }
+      assert.throws(() => f.api.safeImport(source), /containing images/);
+    }
+    assert.throws(() => f.api.safeImport('![ref][id]\n\n[id]: Note.assets/a.png\n'), /Reference-style images/);
+  } finally { f.close(); }
+});
+test("image title parser does not copy alt and preview capabilities never serialize", async () => {
+  const f = await setup();
+  try {
+    const v = f.api.view(), schema = v.state.schema;
+    const parseAttrs = schema.nodes.image.spec.parseDOM[0].getAttrs;
+    const element = f.win.document.createElement('img');
+    element.setAttribute('src', 'Note.assets/a.png'); element.setAttribute('alt', 'not a title');
+    assert.deepEqual({...parseAttrs(element)}, {src:'Note.assets/a.png',alt:'not a title',title:''});
+    const node = schema.nodes.image.create({src:'Note.assets/a.png',alt:'Visible alt',title:'Saved title'});
+    const preview = f.api.imagePreview(node, 'scribbit-asset://preview/12345678-abcd-4abc-8def-123456789abc');
+    assert.match(preview.dom.querySelector('img').src, /^scribbit-asset:/);
+    preview.dom.querySelector('img').dispatchEvent(new f.win.Event('error'));
+    assert.equal(preview.dom.querySelector('img'), null);
+    assert.equal(preview.dom.textContent, 'Visible alt');
+    assert.equal(node.attrs.src, 'Note.assets/a.png');
+    const clipboard = schema.nodes.image.spec.toDOM(node);
+    assert.equal(clipboard[1].src, 'Note.assets/a.png');
+    assert.ok(!JSON.stringify(clipboard).includes('scribbit-asset:'));
+    const doc = schema.nodes.doc.create(null, schema.nodes.paragraph.create(null, node));
+    const markdown = f.api.crepe.editor.action(ctx => ctx.get('serializer')(doc));
+    assert.ok(!markdown.includes('scribbit-asset:'));
+    assert.match(markdown, /Visible alt/);
+    assert.equal(f.api.imagePreview(node, 'https://example.invalid/x').dom.querySelector('img'), null);
+    assert.equal(f.api.imagePreview(node).dom.getAttribute('aria-label'), 'Image unavailable: Visible alt');
+  } finally { f.close(); }
+});
+test("HTML images without src are rejected atomically before schema stripping", async () => {
+  const f = await setup('Keep this\n');
+  try {
+    const v = f.api.view(), before = v.state.doc;
+    for (const html of ['<p>lost<img alt="missing"></p>', '<p>lost<picture><source srcset="x"></picture></p>', '<p>lost<svg><image href="x"/></svg></p>', '<p>lost</p><template><IMG src="x"></template>']) {
+      pasteFormats(f, {'text/html':html,'text/plain':'lost'});
+      assert.ok(v.state.doc.eq(before));
+      assert.match(f.messages.findLast(m => m.type === 'error').message, /not supported/);
+    }
+  } finally { f.close(); }
+});
+
+test("image commands cannot insert unsaveable refs before lifecycle enablement", async () => {
+  const f = await setup('Keep text\n');
+  try {
+    const v = f.api.view(), before = v.state.doc;
+    f.api.crepe.editor.action(ctx => ctx.get('commands').call('InsertImage', {src:'Note.assets/x.png',alt:'x'}));
+    assert.ok(v.state.doc.eq(before));
+    assert.match(f.messages.findLast(m => m.type === 'error').message, /Nothing was inserted/);
+    assert.equal(flush(f).type, 'snapshot');
+  } finally { f.close(); }
+});
+test("actual copy event uses stored relative src not image NodeView capability DOM", async () => {
+  const f = await setup();
+  try {
+    const v = f.api.view(), schema = v.state.schema;
+    const image = schema.nodes.image.create({src:'Original.assets/a.png',alt:'Accessible alt',title:'Independent title'});
+    // Test-only fixture hydration bypasses disabled production admission, so the
+    // public clipboard boundary can be proven before import is ever enabled.
+    v.updateState(v.state.constructor.create({schema, plugins:v.state.plugins,
+      doc:schema.nodes.doc.create(null,schema.nodes.paragraph.create(null,image))}));
+    const capability = 'scribbit-asset://preview/12345678-abcd-4abc-8def-123456789abc';
+    const preview = f.api.imagePreview(image, capability);
+    v.dom.querySelector('.scribbit-image').replaceChildren(preview.dom.firstChild);
+    v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.create(v.state.doc,1,2)));
+    const formats = {}, event = new f.win.Event('copy',{bubbles:true,cancelable:true});
+    Object.defineProperty(event,'clipboardData',{value:{clearData(){},setData:(kind,value)=>{formats[kind]=value;}}});
+    v.dom.dispatchEvent(event);
+    assert.match(formats['text/html'], /src="Original.assets\/a.png"/);
+    assert.match(formats['text/html'], /alt="Accessible alt"/);
+    assert.match(formats['text/html'], /title="Independent title"/);
+    assert.ok(!formats['text/html'].includes('scribbit-asset:'));
+    assert.equal(formats['text/plain'], 'Accessible alt');
+    assert.ok(!JSON.stringify(f.api.documentJSON()).includes('scribbit-asset:'));
+  } finally { f.close(); }
+});
+
+const imageSource = 'Original.assets/' + 'a'.repeat(64) + '.png';
+const imageCapability = 'scribbit-asset://preview/12345678-abcd-4abc-8def-123456789abc';
+test('same-note text-only copy and paste never include neighboring image previews', async () => {
+  for (const source of [
+    `before **target** after ![nearby](${imageSource})\n`,
+    `![nearby](${imageSource}) before **target** after\n`,
+    `- **target**\n- ![nearby](${imageSource})\n`,
+    `![nearby](${imageSource})\n\n\`\`\`text\ntarget\n\`\`\`\n`,
+  ]) {
+    const f=await setup(source,{imagesEnabled:true});
+    try {
+      const v=f.api.view();
+      f.win.scribbit.imagePreviews({generation:'generation-1',previews:{[imageSource]:imageCapability}});
+      selectWord(f,'target');
+      const formats={}, copy=new f.win.Event('copy',{bubbles:true,cancelable:true});
+      Object.defineProperty(copy,'clipboardData',{value:{
+        clearData(){}, setData:(kind,value)=>{formats[kind]=value;},
+      }});
+      v.dom.dispatchEvent(copy);
+      assert.equal(formats['text/plain'],'target');
+      assert.ok(formats['text/html']);
+      assert.doesNotMatch(formats['text/html'], /<(img|picture|svg|image)\b|scribbit-asset:/i);
+      const before=v.state.doc;
+      pasteFormats(f,formats);
+      assert.ok(v.state.doc.eq(before),formats['text/html']);
+      assert.equal(f.messages.some(m=>m.type==='error'),false);
+      assert.equal(imageNodes(f).length,1);
+      assert.equal(flush(f).type,'snapshot');
+    } finally {f.close();}
+  }
+});
+function imageNodes(f) {
+  const images = [];
+  f.api.view().state.doc.descendants(node => { if (node.type.name === 'image') images.push({...node.attrs}); });
+  return images;
+}
+function copySelection(f) {
+  const formats={},event=new f.win.Event('copy',{bubbles:true,cancelable:true});
+  Object.defineProperty(event,'clipboardData',{value:{clearData(){},setData:(kind,value)=>{formats[kind]=value;}}});
+  f.api.view().dom.dispatchEvent(event);
+  return formats;
+}
+function selectImage(f) {
+  let position;
+  f.api.view().state.doc.descendants((node,pos)=>{if(position == null&&node.type.name==='image')position=pos;});
+  const v=f.api.view();v.dispatch(v.state.tr.setSelection(f.api.NodeSelection.create(v.state.doc,position)));
+}
+test('same-live-note image copy pastes retained attrs only after native verification with one Undo and save parity',async()=>{
+  for(const viaHTML of [false,true]) {
+    const f=await setup(`before ![猫](${imageSource} "independent title") after\n`,{imagesEnabled:true});
+    try {
+      const v=f.api.view();selectImage(f);
+      const formats=copySelection(f);
+      assert.match(formats['text/html'],/data-scribbit-image-copy/);
+      assert.ok(!formats['text/html'].includes('scribbit-asset:'));
+      if(viaHTML)delete formats['application/x-scribbit-image-copy'];
+      selectText(f,'after',5);
+      const before=v.state.doc;
+      pasteFormats(f,formats);
+      assert.ok(v.state.doc.eq(before),'must wait for native file authority');
+      const request=f.messages.findLast(m=>m.type==='imagePreflight');
+      assert.equal(request.origin,'sameNote');assert.deepEqual(Array.from(request.references),[imageSource]);
+      assert.equal(finishImage(f,request.id),true);
+      assert.deepEqual(imageNodes(f),[
+        {src:imageSource,alt:'猫',title:'independent title'},
+        {src:imageSource,alt:'猫',title:'independent title'},
+      ]);
+      const snapshot=flush(f);assert.equal(snapshot.type,'snapshot',JSON.stringify(snapshot));
+      const reopened=f.api.parse(snapshot.source),images=[];
+      reopened.descendants(node=>{if(node.type.name==='image')images.push({...node.attrs});});
+      assert.deepEqual(images,imageNodes(f));
+      f.win.scribbit.unlock();f.win.scribbit.undo();assert.ok(v.state.doc.eq(before));
+      f.win.scribbit.redo();assert.equal(imageNodes(f).length,2);
+    }finally{f.close();}
+  }
+});
+test('same-note image clipboard preserves adjacent formatted text and ignores supplied image HTML payload',async()=>{
+  const f=await setup(`**before** ![alt](${imageSource} "title") after\n`,{imagesEnabled:true});
+  try {
+    const v=f.api.view();
+    v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.create(v.state.doc,1,v.state.doc.content.size-1)));
+    const formats=copySelection(f),before=v.state.doc;
+    // Even a known nonce can select only the retained Slice, never a supplied path.
+    formats['text/html']='<p>injected<img src="file:///secret.png"></p>';
+    selectText(f,'after',5);pasteFormats(f,formats);
+    const id=f.messages.findLast(m=>m.type==='imagePreflight').id;
+    assert.equal(finishImage(f,id),true);
+    assert.equal(imageNodes(f).length,2);
+    assert.ok(!v.state.doc.textContent.includes('injected'));
+    assert.equal(v.state.doc.firstChild.child(0).marks[0].type.name,'strong');
+    const saved=flush(f);assert.equal(saved.type,'snapshot',JSON.stringify(saved));
+    f.win.scribbit.unlock();f.win.scribbit.undo();assert.ok(v.state.doc.eq(before));
+  }finally{f.close();}
+});
+test('foreign stale forged missing and cancelled same-note image pastes fail atomically',async()=>{
+  const f=await setup(`![alt](${imageSource}) target\n`,{imagesEnabled:true});
+  try {
+    const v=f.api.view();selectImage(f);const formats=copySelection(f);
+    selectText(f,'target',6);
+    for(const reason of ['missing','cancel']) {
+      const before=v.state.doc;pasteFormats(f,formats);
+      const id=f.messages.findLast(m=>m.type==='imagePreflight').id;
+      if(reason==='missing')f.win.scribbit.imageFailed({generation:'generation-1',id,message:'Missing or unauthorized copied asset'});
+      else f.win.scribbit.cancelImageImport();
+      assert.equal(finishImage(f,id),false);assert.ok(v.state.doc.eq(before));
+    }
+    const foreign=await setup(`![alt](${imageSource}) target\n`,{imagesEnabled:true});
+    try {
+      const before=foreign.api.view().state.doc;pasteFormats(foreign,formats);
+      assert.ok(foreign.api.view().state.doc.eq(before));
+      assert.equal(foreign.messages.some(m=>m.type==='imagePreflight'),false);
+    }finally{foreign.close();}
+    f.win.scribbit.load({generation:'generation-2',source:`![alt](${imageSource}) target\n`,imagesEnabled:true,readOnly:false});
+    const before=v.state.doc;
+    pasteFormats(f,formats);assert.ok(v.state.doc.eq(before));assert.equal(f.api.imageImport.pending(),false);
+    pasteFormats(f,{'text/html':`<img src="${imageSource}" data-scribbit-image-copy="${'a'.repeat(64)}">`});
+    assert.ok(v.state.doc.eq(before));assert.equal(f.api.imageImport.pending(),false);
+  }finally{f.close();}
+});
+test('copy then delete, and cut, can paste the image back after native verification',async()=>{
+  for(const mode of ['copyDelete','cut']) {
+    const f=await setup(`![alt](${imageSource} "title") target\n`,{imagesEnabled:true});
+    try {
+      const v=f.api.view();selectImage(f);
+      let formats;
+      if(mode==='cut') {
+        formats={};const cut=new f.win.Event('cut',{bubbles:true,cancelable:true});
+        Object.defineProperty(cut,'clipboardData',{value:{clearData(){},setData:(kind,value)=>{formats[kind]=value;}}});
+        v.dom.dispatchEvent(cut);
+        assert.ok(cut.defaultPrevented);
+        assert.match(formats['text/html'],/data-scribbit-image-copy/);
+      } else {
+        formats=copySelection(f);v.dispatch(v.state.tr.deleteSelection());
+      }
+      assert.equal(imageNodes(f).length,0,'image removed from the note');
+      selectText(f,'target',6);const before=v.state.doc;
+      pasteFormats(f,formats);
+      assert.ok(v.state.doc.eq(before),'waits for native verification');
+      const request=f.messages.findLast(m=>m.type==='imagePreflight');
+      assert.equal(request.origin,'sameNote');assert.deepEqual(Array.from(request.references),[imageSource]);
+      assert.equal(finishImage(f,request.id),true);
+      assert.deepEqual(imageNodes(f),[{src:imageSource,alt:'alt',title:'title'}]);
+      assert.equal(f.messages.some(m=>m.type==='error'),false,JSON.stringify(f.messages.filter(m=>m.type==='error')));
+      const saved=flush(f);assert.equal(saved.type,'snapshot',JSON.stringify(saved));
+    }finally{f.close();}
+  }
+});
+test('cut without images keeps the default ProseMirror behavior',async()=>{
+  const f=await setup(`![alt](${imageSource}) plain words\n`,{imagesEnabled:true});
+  try {
+    const v=f.api.view();selectWord(f,'words');
+    const cut=new f.win.Event('cut',{bubbles:true,cancelable:true});
+    Object.defineProperty(cut,'clipboardData',{value:{clearData(){},setData(){}}});
+    v.dom.dispatchEvent(cut);
+    assert.equal(f.messages.some(m=>m.type==='error'),false);
+    assert.equal(imageNodes(f).length,1);
+  }finally{f.close();}
+});
+function finishImage(f,id,extra={}) {
+  return f.win.scribbit.imageComplete({id,generation:'generation-1',source:imageSource,previews:{[imageSource]:imageCapability},...extra});
+}
+function selectWord(f,word) {
+  selectText(f,word);
+  const v = f.api.view(), from = v.state.selection.from;
+  v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.create(v.state.doc,from,from+word.length)));
+}
+test('enabled managed images preserve independent attrs, missing references and unchanged bytes authority', async () => {
+  const source = '- **before** ![猫](Original.assets/' + 'a'.repeat(64) + '.png "separate title") *after*\r\n';
+  const f = await setup(source,{imagesEnabled:true});
+  try {
+    assert.equal(f.loaded.accepted,true,JSON.stringify(f.loaded));
+    assert.deepEqual(imageNodes(f),[{src:imageSource,alt:'猫',title:'separate title'}]);
+    assert.ok(f.win.document.querySelector('.scribbit-image.unavailable'));
+    const unchanged = flush(f);
+    assert.equal(unchanged.type,'snapshot'); assert.equal(unchanged.source,undefined);
+    f.win.scribbit.unlock(); selectText(f,'after',5); type(f,' text');
+    const edited = flush(f);
+    assert.equal(edited.type,'snapshot',JSON.stringify(edited));
+    assert.ok(edited.source.includes(imageSource));
+    assert.ok(!edited.source.includes('scribbit-asset:'));
+    const parsed = f.api.parse(edited.source), actual=[];
+    parsed.descendants(node=>{if(node.type.name==='image')actual.push({...node.attrs});});
+    assert.deepEqual(actual,[{src:imageSource,alt:'猫',title:'separate title'}]);
+  } finally {f.close();}
+});
+test('pending insertion maps original selection, ignores caret movement and forms one history step', async () => {
+  const f = await setup('before target after\n',{imagesEnabled:true});
+  try {
+    const v=f.api.view(); selectWord(f,'target');
+    const id=f.win.scribbit.beginImageImport();
+    assert.equal(typeof id,'string'); assert.equal(v.state.doc.textContent,'before target after');
+    assert.ok(f.win.document.querySelector('.scribbit-image-pending'));
+    assert.ok(!JSON.stringify(f.api.documentJSON()).includes('Importing'));
+    v.dispatch(v.state.tr.insertText('prefix ',1));
+    selectText(f,'after',5); type(f,' suffix');
+    assert.equal(finishImage(f,id),true);
+    assert.equal(v.state.doc.textContent,'prefix before  after suffix');
+    assert.equal(imageNodes(f).length,1);
+    assert.equal(f.win.document.querySelector('.scribbit-image-pending'),null);
+    assert.equal(v.dom.querySelector('.scribbit-image img').getAttribute('src'),imageCapability);
+    f.win.scribbit.undo();
+    assert.equal(imageNodes(f).length,0); assert.equal(v.state.doc.textContent,'prefix before target after suffix');
+    f.win.scribbit.redo(); assert.equal(imageNodes(f).length,1);
+    const result=flush(f); assert.equal(result.type,'snapshot',JSON.stringify(result));
+    assert.ok(result.source.includes(imageSource)); assert.ok(!result.source.includes('scribbit-asset:'));
+    assert.equal(finishImage(f,id),false); assert.equal(imageNodes(f).length,1);
+  } finally {f.close();}
+});
+test('target changes, pending Undo, readonly and note changes cancel imports without late mutation', async () => {
+  for(const action of ['edit','delete','undo','readonly','load','clear']) {
+    const f=await setup('keep target text\n',{imagesEnabled:true});
+    try {
+      const v=f.api.view(); selectWord(f,'target');
+      const id=f.win.scribbit.beginImageImport();
+      if(action==='edit')v.dispatch(v.state.tr.insertText('X',v.state.selection.from+1));
+      if(action==='delete')v.dispatch(v.state.tr.delete(v.state.selection.from,v.state.selection.to));
+      if(action==='undo')f.win.scribbit.undo();
+      if(action==='readonly'){f.win.scribbit.readOnly(true);assert.equal(finishImage(f,id),false);}
+      if(action==='load')f.win.scribbit.load({generation:'generation-2',source:'Other note\n',readOnly:false,imagesEnabled:true});
+      if(action==='clear')f.win.scribbit.clear('generation-1');
+      await new Promise(resolve=>setTimeout(resolve,0));
+      assert.equal(f.api.imageImport.pending(),false,action);
+      assert.equal(finishImage(f,id),false,action);
+      assert.equal(imageNodes(f).length,0,action);
+      if(['undo','readonly'].includes(action))assert.equal(v.state.doc.textContent,'keep target text');
+    }finally{f.close();}
+  }
+});
+test('pending import blocks snapshots and concurrent requests; failure retains exact text and selection', async () => {
+  const f=await setup('keep target text\n',{imagesEnabled:true});
+  try {
+    const v=f.api.view();selectWord(f,'target');
+    const selection={from:v.state.selection.from,to:v.state.selection.to};
+    const id=f.win.scribbit.beginImageImport();
+    assert.equal(f.win.scribbit.beginImageImport(),null);
+    assert.equal(flush(f).type,'flushError');
+    assert.match(f.messages.findLast(m=>m.type==='flushError').message,/Finish or cancel/);
+    assert.equal(f.win.scribbit.imageFailed({generation:'wrong',id,message:'fail'}),false);
+    assert.equal(f.api.imageImport.pending(),true);
+    assert.equal(f.win.scribbit.imageFailed({generation:'generation-1',id,message:'Synthetic import failure'}),true);
+    assert.equal(v.state.doc.textContent,'keep target text');
+    assert.equal(v.state.selection.from,selection.from);assert.equal(v.state.selection.to,selection.to);
+    assert.equal(flush(f).type,'snapshot');
+  }finally{f.close();}
+});
+test('file paste encodes only after native preflight and never puts bytes in document snapshots', async () => {
+  const f=await setup('target\n',{imagesEnabled:true});
+  try {
+    const v=f.api.view(), file=new f.win.File([new Uint8Array([1,2,3,4])],'synthetic.png',{type:'image/png'});
+    const event=new f.win.Event('paste',{bubbles:true,cancelable:true});
+    Object.defineProperty(event,'clipboardData',{value:{files:[file],getData:()=>''}});
+    v.dom.dispatchEvent(event);
+    const request=f.messages.findLast(m=>m.type==='imagePreflight');
+    assert.ok(request?.id);assert.equal(f.messages.some(m=>m.type==='imageBytes'),false);
+    f.win.scribbit.imagePreflight({generation:'generation-1',id:request.id,accepted:true});
+    for(let i=0;i<100&&!f.messages.some(m=>m.type==='imageBytes');i++)await new Promise(r=>setTimeout(r,2));
+    const message=f.messages.findLast(m=>m.type==='imageBytes');
+    assert.equal(message.bytes,'AQIDBA==');assert.equal(message.encodedSize,4);
+    assert.ok(!JSON.stringify(f.api.documentJSON()).includes('AQIDBA=='));
+    f.win.scribbit.cancelImageImport();assert.equal(finishImage(f,request.id),false);
+  }finally{f.close();}
+});
+test('event-owned image file wins over accompanying image HTML through FileList or public items', async () => {
+  for (const representation of ['files', 'items']) {
+    const f = await setup('keep target\n', {imagesEnabled:true});
+    try {
+      const v=f.api.view(), before=v.state.doc;
+      const file=new f.win.File([new Uint8Array([1,2,3,4])], 'synthetic.png', {type:'image/png'});
+      const event=new f.win.Event('paste', {bubbles:true,cancelable:true});
+      Object.defineProperty(event,'clipboardData',{value:{
+        files:representation === 'files' ? [file] : [],
+        items:[{kind:'string', getAsFile:()=>null},{kind:'file',getAsFile:()=>file}],
+        getData:kind=>kind === 'text/html' ? '<p>do not insert<img src="https://example.invalid/private.png"></p>' : 'do not insert',
+      }});
+      v.dom.dispatchEvent(event);
+      const request=f.messages.findLast(m=>m.type==='imagePreflight');
+      assert.ok(request?.id,representation);
+      assert.equal(f.messages.some(m=>m.type==='error'),false,representation);
+      assert.ok(v.state.doc.eq(before));
+      assert.equal(imageNodes(f).length,0);
+      assert.equal(f.messages.some(m=>m.type==='imageBytes'),false);
+      f.win.scribbit.imagePreflight({generation:'generation-1',id:request.id,accepted:true});
+      for(let i=0;i<100&&!f.messages.some(m=>m.type==='imageBytes');i++)await new Promise(r=>setTimeout(r,2));
+      assert.equal(f.messages.findLast(m=>m.type==='imageBytes')?.bytes,'AQIDBA==');
+      assert.equal(finishImage(f,request.id),true);
+      assert.equal(imageNodes(f).length,1);
+      assert.equal(v.state.doc.textContent,'keep target');
+      assert.ok(!JSON.stringify(f.api.documentJSON()).includes('example.invalid'));
+    } finally {f.close();}
+  }
+});
+test('unavailable or multiple public clipboard file items reject atomically without HTML fallback', async () => {
+  for (const files of [ [null], [null, null] ]) {
+    const f=await setup('keep text\n',{imagesEnabled:true});
+    try {
+      const v=f.api.view(), before=v.state.doc;
+      const event=new f.win.Event('paste',{bubbles:true,cancelable:true});
+      Object.defineProperty(event,'clipboardData',{value:{
+        files:[],items:files.map(file=>({kind:'file',getAsFile:()=>file})),
+        getData:kind=>kind === 'text/html' ? '<p>do not insert</p>' : 'do not insert',
+      }});
+      v.dom.dispatchEvent(event);
+      assert.ok(v.state.doc.eq(before));
+      assert.equal(f.messages.some(m=>m.type==='imagePreflight'),false);
+      assert.match(f.messages.findLast(m=>m.type==='error')?.message,/Nothing was inserted/);
+    } finally {f.close();}
+  }
+});
+test('managed admission rejects hostile attrs/references and source-copy analysis follows current AST', async () => {
+  const f=await setup('text\n',{imagesEnabled:true});
+  try {
+    for(const src of ['https://example.invalid/x.png','data:image/png;base64,AA','../x.png','Note.assets%2foutside/'+'b'.repeat(64)+'.png',imageCapability]) {
+      assert.throws(()=>f.api.safeImport(`![alt](${src})`));
+    }
+    assert.deepEqual(Array.from(f.api.analyzeImages(`![one](${imageSource})\n`)),[imageSource]);
+    const other='Other.assets/'+'b'.repeat(64)+'.png';
+    assert.deepEqual(Array.from(f.api.analyzeImages(`![two](${other})\n`)),[other]);
+    assert.throws(()=>f.api.analyzeImages('![ref][id]\n\n[id]: '+imageSource),/Reference-style/);
+    assert.throws(()=>f.api.analyzeImages('<img src="'+imageSource+'">'),/HTML images/);
+    const v=f.api.view(),before=v.state.doc;
+    v.dispatch(v.state.tr.insert(1,v.state.schema.nodes.image.create({src:imageSource,alt:'x'.repeat(8193)})));
+    assert.ok(v.state.doc.eq(before));
+  }finally{f.close();}
+});
+
+test('image descriptions preserve titles and have independent Undo history', async () => {
+  const f=await setup(`![old](${imageSource} "keep title")\n`,{imagesEnabled:true});
+  try{
+    const v=f.api.view();let position;
+    v.state.doc.descendants((node,pos)=>{if(node.type.name==='image')position=pos;});
+    v.dispatch(v.state.tr.setSelection(f.api.NodeSelection.create(v.state.doc,position)));
+    const selected=f.win.scribbit.selectedImage();
+    assert.equal(f.win.scribbit.describeImage({...selected,alt:'new 猫 description'}),true);
+    assert.deepEqual(imageNodes(f),[{src:imageSource,alt:'new 猫 description',title:'keep title'}]);
+    assert.equal(f.win.scribbit.describeImage({...selected,alt:'stale'}),false);
+    f.win.scribbit.undo();assert.equal(imageNodes(f)[0].alt,'old');
+    f.win.scribbit.redo();assert.equal(imageNodes(f)[0].alt,'new 猫 description');
+    const result=flush(f);assert.equal(result.type,'snapshot',JSON.stringify(result));
+    assert.ok(result.source.includes('keep title'));
+  }finally{f.close();}
+});
+test('import cancellation before FileReader completion releases bytes and keeps selected content', async () => {
+  const f=await setup('target\n',{imagesEnabled:true});
+  try{
+    selectWord(f,'target');
+    const input=new f.win.File([new Uint8Array(1000)],'input.png',{type:'image/png'});
+    const id=f.api.imageImport.start(input);
+    f.win.scribbit.imagePreflight({id,generation:'generation-1',accepted:true});
+    f.win.scribbit.cancelImageImport();
+    await new Promise(r=>setTimeout(r,30));
+    assert.equal(f.messages.some(m=>m.type==='imageBytes'),false);
+    assert.equal(f.api.view().state.doc.textContent,'target');
+    assert.equal(finishImage(f,id),false);
+  }finally{f.close();}
+});
+test('oversized/multiple paste and pending new-reference transactions are rejected before mutation', async () => {
+  const f=await setup('target\n',{imagesEnabled:true});
+  try{
+    const v=f.api.view(),before=v.state.doc;
+    assert.equal(f.api.imageImport.start({size:16*1024*1024+1,type:'image/png'}),null);
+    assert.equal(f.messages.some(m=>m.type==='imagePreflight'),false);
+    const id=f.win.scribbit.beginImageImport();
+    const node=v.state.schema.nodes.image.create({src:imageSource});
+    v.dispatch(v.state.tr.insert(1,node));
+    assert.ok(v.state.doc.eq(before));
+    assert.equal(f.api.imageImport.pending(),true);
+    f.win.scribbit.cancelImageImport();
+    assert.equal(finishImage(f,id),false);
+  }finally{f.close();}
+});
+test('externally over-limit notes retain refs and ordinary text edits; new import fails safely', async () => {
+  const refs=Array.from({length:51},(_,index)=>'Many.assets/'+index.toString(16).padStart(64,'0')+'.png');
+  const f=await setup(refs.map(src=>`![](${src})`).join(' ')+' text\n',{imagesEnabled:true});
+  try{
+    assert.equal(f.loaded.accepted,true,JSON.stringify(f.loaded));
+    selectText(f,'text',4);type(f,' edited');
+    const id=f.win.scribbit.beginImageImport();
+    assert.equal(finishImage(f,id),false);
+    assert.equal(imageNodes(f).length,51);
+    const result=flush(f);assert.equal(result.type,'snapshot',JSON.stringify(result));
+    assert.ok(result.source.includes('edited'));
+    for(const ref of refs)assert.ok(result.source.includes(ref));
+  }finally{f.close();}
+});
+test('recovery installs fresh capabilities without putting them in canonical state or copy HTML', async () => {
+  const f=await setup(`![alt](${imageSource} "title")\n`,{imagesEnabled:true,previews:{[imageSource]:imageCapability}});
+  try{
+    const document=f.api.documentJSON(), nextCapability='scribbit-asset://preview/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    f.win.scribbit.restore({generation:'generation-2',document,revision:7,imagesEnabled:true,previews:{[imageSource]:nextCapability}});
+    assert.equal(f.api.view().dom.querySelector('.scribbit-image img').getAttribute('src'),nextCapability,f.api.view().dom.innerHTML);
+    assert.deepEqual(imageNodes(f),[{src:imageSource,alt:'alt',title:'title'}]);
+    assert.ok(!JSON.stringify(f.api.documentJSON()).includes('scribbit-asset:'));
+    assert.equal(finishImage(f,'stale',{previews:{}}),false);
+    assert.equal(f.api.view().dom.querySelector('.scribbit-image img').getAttribute('src'),nextCapability,f.api.view().dom.innerHTML);
+    const result=f.api.currentSnapshot(null);
+    assert.ok(result.source.includes(imageSource));assert.ok(!result.source.includes('scribbit-asset:'));
+  }finally{f.close();}
+});
+test('image-rich HTML is still rejected atomically when managed images are enabled', async () => {
+  const f=await setup(`![alt](${imageSource}) text\n`,{imagesEnabled:true});
+  try{
+    const v=f.api.view(),before=v.state.doc;
+    pasteFormats(f,{'text/html':`<p>partial<img src="${imageSource}"></p>`,'text/plain':'partial'});
+    assert.ok(v.state.doc.eq(before));
+    assert.match(f.messages.findLast(m=>m.type==='error').message,/not supported/);
+  }finally{f.close();}
+});
+
+test('description edits either prove exact independent attrs saveable or reject before mutation', async () => {
+  for(const alt of ['quotes " and \\ [brackets] 猫','line\nbreak',' trailing ']) {
+    const f=await setup(`![old](${imageSource} "title")\n`,{imagesEnabled:true});
+    try{
+      const v=f.api.view();let position;
+      v.state.doc.descendants((node,pos)=>{if(node.type.name==='image')position=pos;});
+      v.dispatch(v.state.tr.setSelection(f.api.NodeSelection.create(v.state.doc,position)));
+      const before=v.state.doc, selected=f.win.scribbit.selectedImage();
+      const accepted=f.win.scribbit.describeImage({...selected,alt});
+      if(accepted) {
+        assert.equal(imageNodes(f)[0].alt,alt);assert.equal(imageNodes(f)[0].title,'title');
+        const result=flush(f);assert.equal(result.type,'snapshot',JSON.stringify(result));
+        const attrs=[];f.api.parse(result.source).descendants(node=>{if(node.type.name==='image')attrs.push({...node.attrs});});
+        assert.deepEqual(attrs,[{src:imageSource,alt,title:'title'}]);
+      }else assert.ok(v.state.doc.eq(before));
+      if(alt.startsWith('quotes'))assert.equal(accepted,true);
+    }finally{f.close();}
+  }
+});
+
+test('image preflight rejects code-block targets before authorization or byte reads', async () => {
+  const f=await setup('```text\ntarget\n```\n',{imagesEnabled:true});
+  try{
+    selectText(f,'target');
+    const before=f.api.view().state.doc;
+    assert.equal(f.win.scribbit.beginImageImport(),null);
+    assert.ok(f.api.view().state.doc.eq(before));
+    assert.equal(f.messages.some(m=>m.type==='imagePreflight'),false);
+    assert.match(f.messages.findLast(m=>m.type==='error').message,/outside the code block/);
+  }finally{f.close();}
+});
+
+test('offscreen previews release DOM image sources and preserve measured geometry without touching canonical attrs', async () => {
+  const f=await setup(`![alt](${imageSource})\n`,{imagesEnabled:true,previews:{[imageSource]:imageCapability}});
+  try{
+    const root=f.api.view().dom,container=root.querySelector('.scribbit-image-view'),image=container.querySelector('.scribbit-image img');
+    Object.defineProperties(image,{complete:{value:true},naturalWidth:{value:1600},naturalHeight:{value:800}});
+    image.dispatchEvent(new f.win.Event('load'));
+    const before=JSON.stringify(f.api.documentJSON());
+    const observer=f.win.imageObserverFixtures.find(item=>item.target===container);
+    assert.ok(observer);
+    observer.callback([{target:container,isIntersecting:false}]);
+    assert.equal(container.querySelector('.scribbit-image img'),null);
+    assert.equal(container.querySelector('.deferred').style.aspectRatio,'1600 / 800');
+    assert.equal(JSON.stringify(f.api.documentJSON()),before);
+    observer.callback([{target:container,isIntersecting:true}]);
+    const restored=container.querySelector('.scribbit-image img');
+    assert.equal(restored.getAttribute('src'),imageCapability);
+    assert.equal(restored.width,1600);assert.equal(restored.height,800);
+    assert.equal(JSON.stringify(f.api.documentJSON()),before);
+    f.win.scribbit.clear('generation-1');assert.equal(observer.disconnected,true);
+  }finally{f.close();}
+});
+test('image preflight preserves active composition and does not authorize input', async () => {
+  const f=await setup('composition target\n',{imagesEnabled:true});
+  try{
+    const v=f.api.view();Object.defineProperty(v,'composing',{configurable:true,get:()=>true});
+    assert.equal(f.win.scribbit.beginImageImport(),null);
+    assert.equal(f.messages.some(m=>m.type==='imagePreflight'),false);
+    assert.equal(v.state.doc.textContent,'composition target');
+    delete v.composing;
+  }finally{f.close();}
+});
+
+test('literal typed image syntax keeps its final character instead of a rejected image input rule swallowing it', async () => {
+  for(const imagesEnabled of [false,true]) {
+    const prefix='![alt](https://example.invalid/screenshot.png',f=await setup(prefix,{imagesEnabled});
+    try{
+      const v=f.api.view();selectText(f,'screenshot.png','screenshot.png'.length);
+      const {from,to}=v.state.selection;let handled=false;
+      v.someProp('handleTextInput',handler=>{if(handler(v,from,to,')',()=>v.state.tr.insertText(')',from,to))){handled=true;return true;}});
+      if(!handled)v.dispatch(v.state.tr.insertText(')',from,to));
+      assert.equal(v.state.doc.textContent,prefix+')');assert.equal(imageNodes(f).length,0);
+      const result=flush(f);assert.equal(result.type,'snapshot',JSON.stringify(result));
+      assert.equal(f.messages.some(message=>message.type==='imagePreflight'),false);
+    }finally{f.close();}
+  }
+});
+
+test('a transient settlement lock and refused flush do not silently cancel a pending import', async () => {
+  const f=await setup('target\n',{imagesEnabled:true});
+  try{
+    const id=f.win.scribbit.beginImageImport();
+    f.win.scribbit.readOnly(true);
+    assert.equal(f.api.imageImport.pending(),true);
+    assert.equal(flush(f).type,'flushError');
+    assert.equal(f.api.imageImport.pending(),true);
+    f.win.scribbit.readOnly(false);
+    assert.equal(finishImage(f,id),true);
+    assert.equal(imageNodes(f).length,1);
+  }finally{f.close();}
+});
+
+test('selected images stay non-draggable and suppress native image-address context menus', async () => {
+  const f=await setup(`![alt](${imageSource})\n`,{imagesEnabled:true,previews:{[imageSource]:imageCapability}});
+  try{
+    const v=f.api.view();let position;
+    v.state.doc.descendants((node,pos)=>{if(node.type.name==='image')position=pos;});
+    v.dispatch(v.state.tr.setSelection(f.api.NodeSelection.create(v.state.doc,position)));
+    const container=v.dom.querySelector('.scribbit-image-view');
+    assert.equal(container.draggable,false);assert.equal(container.querySelector('img').draggable,false);
+    for(const type of ['contextmenu','dragstart']) {
+      const event=new f.win.Event(type,{bubbles:true,cancelable:true});container.querySelector('img').dispatchEvent(event);
+      assert.equal(event.defaultPrevented,true,type);
+    }
+    assert.equal(imageNodes(f)[0].src,imageSource);
+  }finally{f.close();}
+});
+
+test('opaque HTML and CSS resource syntax is refused rather than misclassified as an image-free portable copy', async () => {
+  const f=await setup('plain\n',{imagesEnabled:true});
+  try{
+    for(const source of ['<div style="background-image:url(Original.assets/x.png)">text</div>',
+                         '<table background="Original.assets/x.png"><tr><td>text</td></tr></table>',
+                         '<input type="image" src="Original.assets/x.png">', '<b>opaque source HTML</b>']) {
+      assert.throws(()=>f.api.analyzeImages(source),/trustworthy image-copy analysis|HTML images/);
+    }
+    assert.deepEqual(Array.from(f.api.analyzeImages('<br>\n')),[]);
+    assert.deepEqual(Array.from(f.api.analyzeImages('```html\n<img src="literal-only">\n```\n')),[]);
+  }finally{f.close();}
+});
+test('bold or link across an image stays saveable and round-trips its marks', async () => {
+  for (const mark of ['strong','link']) {
+    const f=await setup(`before ![alt](${imageSource} "title") after\n`,{imagesEnabled:true});
+    try {
+      const v=f.api.view(),type=v.state.schema.marks[mark];
+      const attrs=mark==='link'?{href:'https://example.invalid/page'}:undefined;
+      v.dispatch(v.state.tr.addMark(1,v.state.doc.content.size-1,type.create(attrs)));
+      let marked;v.state.doc.descendants(node=>{if(node.type.name==='image')marked=node;});
+      assert.equal(marked.marks[0]?.type.name,mark,'mark must reach the image');
+      const saved=flush(f);assert.equal(saved.type,'snapshot',JSON.stringify(saved));
+      const reopened=f.api.parse(saved.source);let image;
+      reopened.descendants(node=>{if(node.type.name==='image')image=node;});
+      assert.deepEqual({...image.attrs},{src:imageSource,alt:'alt',title:'title'});
+      assert.equal(image.marks[0]?.type.name,mark,saved.source);
+    } finally {f.close();}
   }
 });

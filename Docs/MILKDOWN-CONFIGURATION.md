@@ -21,7 +21,7 @@ remove its underlying Markdown syntax or formatting commands.
 | Table | Row/column, alignment and drag-handle icons | Enabled |
 | Placeholder | Placeholder text; whole-document or per-block mode | Off |
 | Cursor | Drop/gap/virtual insertion cursor color, width and virtual behavior | Enabled; not the mouse cursor style over list markers |
-| ImageBlock | Image editing/upload component configuration | Off; app asset authorization/storage is not implemented |
+| ImageBlock | Image editing/upload component configuration | Off; the explicit Image Candidate uses standard commonmark images with native storage/capabilities instead |
 | Latex | KaTeX options and edit-confirm icon | Off; enabling also needs compatible offline assets/CSP |
 | AI | Optional AI feature/provider integration | Off; not configured or authorized by Scribbit |
 
@@ -73,3 +73,29 @@ This excludes the toolbar plugin rather than hiding it with CSS. The commonmark
 formatting commands/keymaps are independent. The bundled test selects text,
 applies bold and emphasis through real registered commands, verifies those marks
 and a saveable snapshot, and checks that no milkdown-toolbar widget exists.
+
+## Gated image candidate
+
+`markdown-images.js` extends the public standard image schema only: no alt-text
+repurposing, dragging, vendor changes or serializer replacement. A public `$view`
+NodeView keeps preview URLs and presentation dimensions out of document attrs and
+clipboard serialization. Do not set `editorViewOptionsCtx.nodeViews` to install
+it: that would replace Crepe's assembled list/task/code views. Use `$view` so
+other node views survive. `image-import.js` owns mapped pending plugin state and
+decorations, never pending canonical document nodes.
+Public `handleDOMEvents.copy` plus `serializeForClipboard` retain one bounded
+image-containing Slice in RAM. Random MIME/HTML nonce hints resolve only that
+same-generation Slice, never parsed external image HTML. `handlePaste` routes
+it through mapped pending state and native current-reference/hash verification
+before insertion. Load/clear/recovery revoke the retained copy; the normal
+upstream clipboard path remains unchanged for text-only selections.
+
+Only the dedicated `scribbit-asset` image scheme is permitted by CSP; native
+opaque generation capabilities authorize its data independently. Normal builds
+mint none because image admission is gated off. Both `ScribbitMilkdownCandidate`
+and `ScribbitImageCandidate` bundle markers are required for the evaluation
+feature. `Scripts/build-image-candidate.sh` builds a separate, signed RAM/no-login
+candidate without launching it. No new runtime preference or loose CLI flag
+turns production image support on. See the
+[integrated candidate record](IMAGE-SUPPORT-IMPLEMENTATION.md) for behavior and
+explicit unrun WebKit/manual acceptance.

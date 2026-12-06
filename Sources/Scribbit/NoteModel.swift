@@ -43,6 +43,7 @@ final class NoteModel: ObservableObject {
     var captureEditor: ((_ inspectionOnly: Bool) async throws -> String?)?
     var finishEditor: ((EditorSettlementOutcome, String) -> Void)?
     var invalidateEditor: (() -> Void)?
+    var portableImageCopy: ((String, URL, URL) async throws -> Bool)?
     @Published private(set) var pendingEditorChanges = false
     func editorDidChange(_ dirty: Bool = true) {
         guard dirty != pendingEditorChanges else { return }
@@ -340,7 +341,19 @@ final class NoteModel: ObservableObject {
         do {
             try await captureCurrentEditor()
             let current = text
+            // Only text that could hold a managed sidecar reference goes through
+            // portable analysis; every other note keeps the ordinary copy,
+            // including .txt, inline HTML and remote/reference-style images.
+            if let url, let portableImageCopy, ManagedImageReference.mayAppear(in: current) {
+                let bytes=try await worker.perform { session in try session.copyBytes(for:current) }
+                // Swift's UTF8 decoder preserves an explicit BOM scalar, unlike
+                // Foundation String(data:encoding:). Image-free fallback below
+                // intentionally retains the existing copy semantics.
+                let encodedSource=String(decoding:bytes,as:UTF8.self)
+                if try await portableImageCopy(encodedSource,url,destination) { error=nil; return }
+            }
             try await worker.perform { _ in try Data(current.utf8).write(to: destination, options: .atomic) }
+            error=nil
         } catch { self.error = error.localizedDescription }
     }
 }

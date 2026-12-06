@@ -30,20 +30,32 @@ authority remains unchanged.
 
 ## Stage 2: authorized images, not implicit sibling access
 
-The editor deliberately disables paste/drop/file image insertion and
-falls back for existing image-containing source rather than silently altering
-alt text or showing broken remote images. Crepe's image-block feature uses alt
-text to serialize resize ratio, which is genuine semantic loss for arbitrary
-existing alt text; investigate public inline-image features or a documented
-schema extension, never vendor patch upstream unnoticed.
+Normal builds continue Source fallback for images. The separate Image Candidate
+now integrates approved immutable sidecars, separate directory grants, bounded
+native PNG/JPEG/TIFF import, opaque previews, mapped pending insertion,
+cancellation/history, description sheets and portable current-source copy.
+See [IMAGE-SUPPORT-IMPLEMENTATION.md](IMAGE-SUPPORT-IMPLEMENTATION.md).
 
-Production image support requires explicit chosen parent/asset-directory scope,
-exact relative managed references, balanced scopes across switch/reset/quit,
-PNG/JPEG byte/type/pixel/pending/per-note quota checks, no traversal/symlink or
-arbitrary file/remote reads, mapped insertion cancellation on undo/generation,
-immutable assets committed before source save, failed-note orphan handling, and
-Save As/copy portability. No selected-file bookmark implies sibling permission.
-This phase must not be described as complete just because prototype images work.
+The candidate requires both explicit image and RAM/no-login bundle markers.
+Crepe ImageBlock remains off because its ratio-in-alt serializer changes actual
+alt text; the standard schema uses public extension/NodeView APIs and keeps
+upstream Markdown serializers. No selected-file bookmark implies sibling access.
+Asset paths are decoded once and FD-opened with no-follow/hash checks. Native
+publication precedes one proven-saveable editor insertion; note conflicts retain
+the draft and published orphan. Portable copy preserves source/relative roots and
+BOM, publishes verified assets first and a new note last, and never overwrites an
+image-bearing destination note. Image-free copy behavior stays unchanged.
+Same-live-note image clipboard paste resolves only a bounded page-RAM copied
+Slice using a random nonce plus note generation. Native revalidates its current
+references and stored asset hashes under an existing folder grant; arbitrary
+relative HTML paths, stale/cross-note copies and missing assets remain rejected.
+
+The opt-in actual WebKit/native/disk and native GUI suites pass with explicit
+authorization on the final image review candidate. Earlier intermittent native
+focus/key-route failures remain recorded, not declared fixed. Physical picker/permission, clipboard,
+VoiceOver, scrolling/focus and whole-app/WebKit memory remain explicit gates.
+Do not enable the normal-build feature or call this production-validated just
+because windowless tests/candidate signing pass.
 
 ## Verification and acceptance gates
 

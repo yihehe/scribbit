@@ -35,3 +35,9 @@ body {
 .milkdown .ProseMirror[contenteditable="false"] .label-wrapper .label {
   cursor: not-allowed;
 }
+
+.scribbit-image-view { display: inline-block; max-width: 100%; vertical-align: middle; }
+.scribbit-image img { display: block; max-width: 100%; height: auto; object-fit: contain; }
+.scribbit-image.unavailable { display: inline-block; padding: 8px; border: 1px dashed currentColor; }
+.scribbit-image-view button, .scribbit-image-pending button { font: inherit; color: inherit; }
+.scribbit-image-pending { display: inline-block; padding: 4px 8px; border: 1px dashed currentColor; }

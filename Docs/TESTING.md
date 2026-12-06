@@ -354,3 +354,44 @@ The trusted development publisher requires both web-editor and macOS success;
 its macOS artifact identity, permissions and freshness/rollback checks remain.
 Normal Swift builds still require neither Node nor network. Offline workflow
 contracts are tested alongside the existing publisher suite.
+
+## Image candidate acceptance
+
+See [IMAGE-SUPPORT-IMPLEMENTATION.md](IMAGE-SUPPORT-IMPLEMENTATION.md) for behavior,
+commands, resource limits and the exact implementation/acceptance split. The
+shared `imageProof` fixtures have independent src/alt/title expectations. The
+bundled suite additionally enables candidate admission for mapped pending/paste,
+Undo/Redo, stale/cancelled/target/read-only changes, description/saveability,
+source-copy inventory, oversized existing notes and offscreen DOM release tests.
+The original 285 text/mark/whitespace must-save edits remain required.
+
+`ImageAssetTests` use synthetic pixels and real project-local files: all eight
+EXIF pixel transformations, sRGB/alpha fidelity, PNG/JPEG/TIFF and frame/input/
+pixel/output bounds, a 16MP JPEG-to-PNG expansion refusal, encoding once,
+symlink/FIFO/parent replacement, concurrent no-clobber publication, cancellation,
+assets-first/new-note-last copy, exact BOM/CRLF and destination collision.
+`ImageAssetPreviewHandlerTests` directly exercise mock scheme tasks WITHOUT
+constructing WKWebView. They do not establish actual scheme delivery or CSP.
+
+`ImageWorkflowAcceptance.swift` extends the existing rich GUI gate with actual
+native chooser-fixture import, capability rendering, coordinated save/close/
+disk reopen, image Undo/Redo with file retention, independent portable copy
+rendering, current Source-mode copy analysis, conflicts, recovery, missing-image
+text save/copy refusal, CSP denial and synthetic generated-copy HTML roundtrip
+for text selected next to an image. The latter requires
+RICH_IMAGE_TEXT_CLIPBOARD_PASS. Same-note image copy/paste uses generated copy
+HTML, native asset verification, one-step Undo/Redo and disk save checks under
+RICH_IMAGE_SAME_NOTE_CLIPBOARD_PASS. Neither accesses NSPasteboard. Every RICH_IMAGE_* marker is required by
+the wrapper and tested offline. This harness is compiled but must not be RUN
+without explicit authorization, a fresh project-local output and the separate
+signed app. Its synthetic callbacks are not actual picker/OS permission proof,
+and its synthetic events are not physical clipboard/IME/accessibility evidence.
+
+Authorized full rich/native runs pass on build/image-final-review/Scribbit Image
+Candidate.app. Prior failures and remaining acceptance are preserved in
+VALIDATION.md. CSP probes require exact img-src scribbit-asset:, actual policy
+violations for https/data/blob and actual load errors/zero dimensions for all
+four forbidden schemes, including a known-valid local PNG. WebKit's file-access
+denial does not emit a CSP event here and has its own mandatory
+RICH_IMAGE_FILE_ACCESS_DENIED_PASS. Native-bounded collection avoids occluded
+document timer throttling; the global 60-second suite watchdog is unchanged.

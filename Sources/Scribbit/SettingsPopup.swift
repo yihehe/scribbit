@@ -41,6 +41,10 @@ struct SettingsPopupView: View {
     let hoverDelayChanged: (Double) -> Void
     let about: () -> Void
     let quit: () -> Void
+    var imageActionsEnabled = false
+    var chooseImage: () -> Void = {}
+    var describeImage: () -> Void = {}
+    var authorizeImages: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -56,6 +60,13 @@ struct SettingsPopupView: View {
                 }.disabled(!model.isOpen)
                 Spacer()
                 Button("Done", action: close)
+            }
+            if imageActionsEnabled {
+                HStack {
+                    Button("Choose Image…", action:chooseImage)
+                    Button("Image Description…", action:describeImage)
+                }.disabled(!model.isOpen)
+                Button("Authorize Image Folder…",action:authorizeImages).disabled(!model.isOpen)
             }
             Divider()
             Toggle("Launch at Login", isOn: Binding(

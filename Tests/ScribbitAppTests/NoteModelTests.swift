@@ -119,12 +119,15 @@ final class NoteModelTests {
     @Test @MainActor func settingsResetRestoresOnlyOwnedValuesInIsolatedStore() {
         let settings = AppSettings(isolated: true)
         settings.bookmark = Data([1, 2])
+        settings.imageFolderBookmarks = [Data([3, 4])]
+        #expect(settings.imageFolderBookmarks == [Data([3, 4])])
         settings.didOfferLogin = true
         settings.indicator = true
         settings.animationSpeed = 1.75
         settings.hoverDelay = 0.9
         settings.reset()
         #expect(settings.bookmark == nil && !settings.didOfferLogin && !settings.indicator)
+        #expect(settings.imageFolderBookmarks.isEmpty)
         #expect(settings.animationSpeed == 1 && settings.hoverDelay == HoverDelay.defaultValue)
         settings.reset() // Idempotent.
         #expect(settings.bookmark == nil && !settings.didOfferLogin)
@@ -568,5 +571,80 @@ final class NoteModelTests {
         expectTrue(result)
         model.text = "changed"
         _ = await model.close()
+    }
+}
+
+extension NoteModelTests {
+    @Test @MainActor func portableCopySeamUsesLatestCapturedSourceAndKeepsOriginalBaseline() async throws {
+        let store=TestStore(), model=NoteModel(session:NoteSession(store:store))
+        #expect(await model.open(url))
+        let directory=URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("build/image-copy-seam/\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer {try? FileManager.default.removeItem(at:directory)}
+        let destination=directory.appendingPathComponent("Copy.md")
+        let latest="![latest](Original.assets/"+String(repeating:"a",count:64)+".png)\n"
+        model.captureEditor={_ in latest}
+        model.portableImageCopy={ source,origin,target in
+            #expect(source == latest && origin == self.url && target == destination)
+            try Data(source.utf8).write(to:target,options:.withoutOverwriting)
+            return true
+        }
+        await model.saveCopy(to:destination)
+        #expect(model.error == nil && model.isDirty)
+        #expect(store.bytes == Data("hello".utf8))
+        #expect(try Data(contentsOf:destination) == Data(latest.utf8))
+        store.bytes=Data("external".utf8)
+        await model.save()
+        #expect(model.error != nil && model.isDirty && store.bytes == Data("external".utf8))
+    }
+    @Test @MainActor func portableCopyFailureCannotFallThroughToTextOnlyCopy() async throws {
+        let store=TestStore(), model=NoteModel(session:NoteSession(store:store))
+        #expect(await model.open(url))
+        let directory=URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("build/image-copy-seam/\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer {try? FileManager.default.removeItem(at:directory)}
+        let destination=directory.appendingPathComponent("MustNotExist.md")
+        model.text="![current source](Original.assets/"+String(repeating:"a",count:64)+".png)"
+        model.portableImageCopy={_,_,_ in throw ImageAssetError.contentMismatch}
+        await model.saveCopy(to:destination)
+        #expect(model.error != nil && model.isDirty)
+        #expect(!FileManager.default.fileExists(atPath:destination.path))
+        #expect(store.bytes == Data("hello".utf8))
+    }
+}
+
+extension NoteModelTests {
+    @Test @MainActor func imageFreeNotesWithHTMLOrRemoteImagesKeepTheOrdinaryCopy() async throws {
+        let store=TestStore(), model=NoteModel(session:NoteSession(store:store))
+        #expect(await model.open(url))
+        let directory=URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("build/image-copy-seam/\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer {try? FileManager.default.removeItem(at:directory)}
+        model.portableImageCopy={_,_,_ in throw ImageAssetError.contentMismatch}
+        for (index,text) in ["<details><b>x</b></details>!","![remote](https://example.invalid/a.png)"].enumerated() {
+            model.text=text
+            let destination=directory.appendingPathComponent("Copy\(index).md")
+            await model.saveCopy(to:destination)
+            #expect(model.error == nil)
+            #expect(try String(contentsOf:destination,encoding:.utf8) == text)
+        }
+    }
+    @Test @MainActor func portableImageCopyPreservesBOMFromActualSourceFile() async throws {
+        let directory=URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("build/image-bom-copy/\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer{try? FileManager.default.removeItem(at:directory)}
+        let origin=directory.appendingPathComponent("Original.md"), destination=directory.appendingPathComponent("Copy.md")
+        let raw=Data([0xEF,0xBB,0xBF])+Data("![alt](Original.assets/\(String(repeating:"a",count:64)).png)\r\n".utf8)
+        try raw.write(to:origin)
+        let model=NoteModel();#expect(await model.open(origin))
+        #expect(!model.text.hasPrefix("\u{FEFF}"))
+        model.portableImageCopy={source,_,target in
+            #expect(source.hasPrefix("\u{FEFF}"))
+            try Data(source.utf8).write(to:target,options:.withoutOverwriting);return true
+        }
+        await model.saveCopy(to:destination)
+        #expect(model.error == nil && !model.isDirty)
+        #expect(try Data(contentsOf:origin) == raw)
+        #expect(try Data(contentsOf:destination) == raw)
     }
 }

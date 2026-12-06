@@ -2,6 +2,7 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 import ScribbitCore
+import UniformTypeIdentifiers
 
 final class NotePanel: NSPanel {
     override var canBecomeKey: Bool { true }
@@ -16,10 +17,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var permitsSystemSettings: Bool { !isolated && !ephemeralPreferences }
     private let settings: AppSettings
     private let richEditor: RichMarkdownEditor?
-    init(isolated: Bool = false, richMarkdown: Bool = false, ephemeralPreferences: Bool = false) {
+    init(isolated: Bool = false, richMarkdown: Bool = false, ephemeralPreferences: Bool = false, imagesEnabled: Bool = ImageFeaturePolicy.enabled) {
         self.isolated = isolated
         self.ephemeralPreferences = ephemeralPreferences
-        richEditor = richMarkdown ? RichMarkdownEditor() : nil
+        richEditor = richMarkdown ? RichMarkdownEditor(imagesEnabled: imagesEnabled) : nil
         settings = AppSettings(isolated: isolated || ephemeralPreferences)
         super.init()
         model.animationSpeed = settings.animationSpeed
@@ -38,6 +39,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             let currentModel = model
             richEditor.changed = { [weak currentModel] dirty in currentModel?.editorDidChange(dirty) }
             richEditor.failed = { [weak currentModel] error in currentModel?.error = error }
+            richEditor.imageFolderGrant = { [weak self] note,prompt,renew in
+                try await self?.authorizeImageFolder(note:note,prompt:prompt,renew:renew)
+            }
+            richEditor.imageChooser = { [weak self] in await self?.chooseImageFile() }
+            richEditor.imageDescription = { [weak self] alt in await self?.askImageDescription(alt) }
+            richEditor.imageSaveFirst = { [weak self] in await self?.offerSaveBeforeImage() }
+            if richEditor.imagesEnabled {
+                model.portableImageCopy = { [weak richEditor] source,origin,destination in
+                    try await richEditor?.portableImageCopy(source:source,origin:origin,destination:destination) ?? false
+                }
+            }
         }
     }
     private var panel: NotePanel!
@@ -136,6 +148,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         file.addItem(item("Choose Note…", #selector(chooseAction), key: "o"))
         file.addItem(item("Create Note File…", #selector(createAction)))
         file.addItem(item("Save", #selector(saveAction), key: "s"))
+        if richEditor?.imagesEnabled == true {
+            file.addItem(item("Choose Image…", #selector(chooseImageAction)))
+            file.addItem(item("Edit Image Description…", #selector(describeImageAction)))
+            file.addItem(item("Authorize Image Folder…", #selector(authorizeImageAction)))
+        }
         file.addItem(item("Close Note", #selector(closeAction), key: "w"))
         file.addItem(item("Done", #selector(closeAction), key: "\r"))
         file.addItem(item("Toggle Note Information", #selector(toggleControlsAction)))
@@ -210,7 +227,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             speedChanged: { [weak self] rate in self?.setAnimationSpeed(rate) },
             hoverDelayChanged: { [weak self] delay in self?.setHoverDelay(delay) },
             about: { [weak self] in self?.about() },
-            quit: { [weak self] in self?.quit() }))
+            quit: { [weak self] in self?.quit() },
+            imageActionsEnabled: richEditor?.imagesEnabled == true,
+            chooseImage: { [weak self] in self?.chooseImageAction() },
+            describeImage: { [weak self] in self?.describeImageAction() },
+            authorizeImages: { [weak self] in self?.authorizeImageAction() }))
         settingsPresented = true
         exitWork?.cancel(); exitWork = nil
         settingsPopover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
@@ -257,6 +278,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 self.settingsPopover.performClose(nil); return nil
             }
             if event.type == .keyDown, event.keyCode == 53, self.panel.isVisible, !self.presentingDialog {
+                if self.richEditor?.importingImage == true { self.richEditor?.cancelImageImport(); return nil }
                 Task { await self.closeNote() }; return nil
             }
             if event.type == .leftMouseDown || event.type == .rightMouseDown { self.outsideClick() }
@@ -592,6 +614,92 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         await model.saveCopy(to: url)
     }
+
+    @objc private func chooseImageAction() {
+        guard !presentingDialog, !model.isBusy, !closing else { return }
+        guard let richEditor, richEditor.active else { model.error = "Image insertion requires supported rich Markdown. No conversion was made."; return }
+        settingsPopover.performClose(nil)
+        richEditor.chooseImage()
+    }
+    @objc private func authorizeImageAction() {
+        guard !presentingDialog, !model.isBusy, !closing else { return }
+        guard let richEditor, richEditor.active else {model.error="Image authorization requires supported rich Markdown. No conversion was made.";return}
+        richEditor.authorizeImages()
+    }
+    @objc private func describeImageAction() {
+        guard !presentingDialog, !model.isBusy, !closing else { return }
+        guard let richEditor, richEditor.active else {model.error="Switch to supported rich Markdown and select an image first. No conversion was made.";return}
+        Task { await richEditor.describeSelectedImage() }
+    }
+    private func authorizeImageFolder(note:URL,prompt:Bool,renew:Bool) async throws -> ImageFolderAuthorization.Lease? {
+        if !renew {
+            for bookmark in settings.imageFolderBookmarks.reversed() {
+                if let lease = try? ImageFolderAuthorization.resolve(bookmark,note:note) { return lease }
+            }
+        }
+        guard prompt else { return nil }
+        // Save a Copy owns the busy/dialog gate across its sequential folder
+        // grants. Other actions must not stack a second sheet on an active one.
+        guard !presentingDialog || model.isBusy else { return nil }
+        let previousDialog = presentingDialog
+        presentingDialog = true
+        defer { if previousDialog { presentingDialog = true } else { finishNoteDialog() } }
+        let picker = NSOpenPanel()
+        picker.title = "Authorize this note's parent folder"
+        picker.message = "Choose the folder containing this note to allow local image sidecars. The note-file grant does not authorize sibling images."
+        picker.canChooseFiles = false; picker.canChooseDirectories = true; picker.allowsMultipleSelection = false
+        picker.directoryURL = note.deletingLastPathComponent(); picker.prompt = "Authorize Folder"
+        guard await presentNoteSheet(picker) == .OK, let selected = picker.url else { return nil }
+        guard selected.isFileURL, ImageFolderAuthorization.canonicalPath(selected) == ImageFolderAuthorization.canonicalPath(note.deletingLastPathComponent()) else {
+            throw RichMarkdownPolicy.failure("Choose the exact parent folder containing this note. No image files were changed.")
+        }
+        let bookmark = try ImageFolderAuthorization.bookmark(forChosenDirectory:selected,note:note)
+        settings.imageFolderBookmarks = ImageFolderAuthorization.merged(settings.imageFolderBookmarks, adding: bookmark, directory: selected)
+        return try ImageFolderAuthorization.resolve(bookmark,note:note)
+    }
+    private func chooseImageFile() async -> ImageFolderAuthorization.Lease? {
+        guard !presentingDialog, !closing, model.isOpen else { return nil }
+        presentingDialog = true
+        defer { finishNoteDialog() }
+        let picker = NSOpenPanel()
+        picker.title = "Choose one static image"
+        picker.message = "PNG, JPEG or TIFF; at most 16 MiB and 16 megapixels. Images are normalized to PNG without downsampling."
+        picker.allowedContentTypes = [.png,.jpeg,.tiff]
+        picker.canChooseFiles = true; picker.canChooseDirectories = false; picker.allowsMultipleSelection = false
+        guard await presentNoteSheet(picker) == .OK, let selected = picker.url else { return nil }
+        return ImageFolderAuthorization.Lease(url:selected)
+    }
+    private func askImageDescription(_ current:String) async -> String? {
+        guard !presentingDialog, !closing, !model.isBusy else { return nil }
+        presentingDialog = true
+        defer { finishNoteDialog() }
+        let alert = NSAlert()
+        alert.messageText = "Image description"
+        alert.informativeText = "Describe the image for accessibility. The Markdown image title is preserved separately."
+        let field = NSTextField(frame:NSRect(x:0,y:0,width:360,height:60))
+        field.stringValue = current; field.isEditable = true; field.isSelectable = true
+        field.usesSingleLineMode = false; field.setAccessibilityLabel("Image description")
+        alert.accessoryView = field; alert.window.initialFirstResponder = field
+        alert.addButton(withTitle:"Save Description"); alert.addButton(withTitle:"Cancel")
+        guard await presentNoteSheet(alert) == .alertFirstButtonReturn else { return nil }
+        return field.stringValue
+    }
+    private func offerSaveBeforeImage() async {
+        guard model.isUntitled, !presentingDialog, !model.isBusy, !closing else { return }
+        presentingDialog = true
+        let alert = NSAlert()
+        alert.messageText = "Save this note before inserting an image?"
+        alert.informativeText = "Save as Markdown first, then repeat Paste or Choose Image. Clipboard bytes are not retained across Save As."
+        alert.addButton(withTitle:"Save As…"); alert.addButton(withTitle:"Cancel")
+        let response = await presentNoteSheet(alert)
+        presentingDialog = false
+        if response == .alertFirstButtonReturn, await saveUntitled() {
+            model.error = model.url?.pathExtension.lowercased() == "md"
+                ? "Note saved. Repeat Paste or Choose Image to insert the image."
+                : "The note was saved, but image insertion requires a .md note. No conversion was made."
+        }
+        trackOpenPointer()
+    }
     private func confirmReload() async {
         guard !presentingDialog, !model.isBusy, !closing, presenter?.isTransitioning != true else { return }
         presentingDialog = true
@@ -736,8 +844,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if let richEditor = richHistoryTarget {
-            if menuItem.action == #selector(undoAction) { return !model.isBusy && !model.resetInProgress && richEditor.canUndo }
-            if menuItem.action == #selector(redoAction) { return !model.isBusy && !model.resetInProgress && richEditor.canRedo }
+            if menuItem.action == #selector(undoAction) { return !model.isBusy && !model.resetInProgress && (richEditor.canUndo || richEditor.importingImage) }
+            if menuItem.action == #selector(redoAction) { return !model.isBusy && !model.resetInProgress && (richEditor.canRedo || richEditor.importingImage) }
         }
         if menuItem.action == #selector(undoAction) { return editableResponder?.undoManager?.canUndo == true }
         if menuItem.action == #selector(redoAction) { return editableResponder?.undoManager?.canRedo == true }
@@ -770,6 +878,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         guard let richEditor, !presentingDialog, !closing, panel.isVisible,
               model.isOpen, !model.isBusy, !model.resetInProgress else { return }
         let toRich = !richEditor.active
+        if !toRich { await richEditor.cancelPendingImageImport() }
         if toRich { commitComposition(in: panel.contentView) }
         let switched = await model.changeEditorMode(toRich: toRich, importRich: { source, url in
             await richEditor.prepare(source: source, url: url)
@@ -851,6 +960,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         confirmation.addButton(withTitle: "Cancel")
         confirmation.addButton(withTitle: "Continue…")
         guard await presentNoteSheet(confirmation) == .alertSecondButtonReturn else { return }
+        await richEditor?.cancelPendingImageImport()
         // Explicit setup intent keeps cancellation/save errors visible after sheets.
         openedByHover = false
         commitComposition(in: panel.contentView)
@@ -1224,7 +1334,7 @@ extension AppDelegate {
         await openNote()
         let restored = try editor()
         try check(restored.selectedRange() == range && panel.firstResponder === restored.view,
-                  "Explicit reopen did not focus the restored selection: native=\(restored.selectedRange()), expected=\(range), key=\(panel.isKeyWindow), editable=\(restored.isEditable), responder=\(String(describing: panel.firstResponder))")
+                  "Explicit reopen did not focus the restored selection: native=\(restored.selectedRange()), expected=\(range), key=\(panel.isKeyWindow), editable=\(restored.isEditable), responder=\(String(describing: panel.firstResponder)), open=\(model.isOpen), busy=\(model.isBusy), closing=\(closing), preview=\(model.preview), presenter=\(presenter.phase), appActive=\(NSApp.isActive), frontmost=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil"), sheet=\(panel.attachedSheet != nil)")
         try check((restored.enclosingScrollView?.contentView.bounds.minY ?? 0) > 0,
                   "Reopen did not scroll the offscreen selection into view")
         // Reopen once more at a caret, not just a nonempty selection.

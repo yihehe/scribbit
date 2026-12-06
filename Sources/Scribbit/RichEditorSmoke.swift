@@ -37,7 +37,15 @@ final class RichEditorSmoke: NSObject, NSApplicationDelegate {
     func js(_ editor: RichMarkdownEditor, _ script: String,
                     arguments: [String: Any] = [:]) async throws -> Any? {
         try await withCheckedThrowingContinuation { continuation in
+            var completed=false
+            let timeout=Task { @MainActor in
+                do {try await Task.sleep(nanoseconds:8_000_000_000)} catch {return}
+                guard !completed else {return};completed=true
+                continuation.resume(throwing:NSError(domain:"RichEditorSmoke",code:2,
+                    userInfo:[NSLocalizedDescriptionKey:"WebKit harness JavaScript response timed out."]))
+            }
             editor.web.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page) {
+                guard !completed else {return};completed=true;timeout.cancel()
                 continuation.resume(with: $0.map { Optional($0) })
             }
         }
@@ -297,5 +305,6 @@ final class RichEditorSmoke: NSObject, NSApplicationDelegate {
         try require(content == "  ", "List-item spaces were trimmed on reopen")
         print("RICH_LIST_SPACE_PASS")
         try await verifyMarkdownParity(editor: editor)
+        try await verifyImageWorkflow()
     }
 }
