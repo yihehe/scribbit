@@ -20,6 +20,48 @@
     {"id":"marked-soft-break","source":"- **first\n  continued**\n","ancestry":["doc","bullet_list","list_item","paragraph"],"runs":[{"text":"first","marks":[{"type":"strong"}]},{"break":"soft","marks":[{"type":"strong"}]},{"text":"continued","marks":[{"type":"strong"}]}],"native":false},
     {"id":"marked-table","source":"| A | B |\n| - | - |\n| **first** | cell |\n","ancestry":["doc","table","table_row","table_cell","paragraph"],"runs":[{"text":"first","marks":[{"type":"strong"}]}],"native":false}
   ],
+  "imageProof": [
+    {
+      "source": "![](Note.assets/a.png)",
+      "image": {
+        "src": "Note.assets/a.png",
+        "alt": "",
+        "title": ""
+      }
+    },
+    {
+      "source": "![description](Note.assets/a.png)",
+      "image": {
+        "src": "Note.assets/a.png",
+        "alt": "description",
+        "title": ""
+      }
+    },
+    {
+      "source": "![猫 🐸](Note.assets/a.png \"caption\")",
+      "image": {
+        "src": "Note.assets/a.png",
+        "alt": "猫 🐸",
+        "title": "caption"
+      }
+    },
+    {
+      "source": "![a \\[bracket\\]](<Note.assets/a b.png> 'a \"quote\"')",
+      "image": {
+        "src": "Note.assets/a b.png",
+        "alt": "a [bracket]",
+        "title": "a \"quote\""
+      }
+    },
+    {
+      "source": "- **before** ![list](Note.assets/a.png \"title\") *after*\n",
+      "image": {
+        "src": "Note.assets/a.png",
+        "alt": "list",
+        "title": "title"
+      }
+    }
+  ],
   "offsets": [0, 2, 5],
   "insertions": [" ", "  ", "\t", "\u00a0", " 🐸"],
   "nativeOffsets": [0, 5],

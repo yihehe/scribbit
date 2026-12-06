@@ -11,7 +11,7 @@ final class AppSettings {
     private func value(_ key: String) -> Any? { defaults?.object(forKey: key) ?? memory[key] }
     /// Only Scribbit-owned keys. Never remove an entire defaults domain.
     func reset() {
-        for key in ["noteBookmark", "didOfferLogin", "showNotchIndicator", "animationSpeed", "hoverDelay"] {
+        for key in ["noteBookmark", "imageFolderBookmarks", "didOfferLogin", "showNotchIndicator", "animationSpeed", "hoverDelay"] {
             if let defaults { defaults.removeObject(forKey: key) }
             else { memory.removeValue(forKey: key) }
         }
@@ -23,6 +23,12 @@ final class AppSettings {
     var bookmark: Data? {
         get { value("noteBookmark") as? Data }
         set { set(newValue, key: "noteBookmark") }
+    }
+    // Independent directory bookmarks. Never infer sibling authority from the
+    // selected note bookmark, and remove grants (not assets) on Reset.
+    var imageFolderBookmarks: [Data] {
+        get { value("imageFolderBookmarks") as? [Data] ?? [] }
+        set { set(newValue, key: "imageFolderBookmarks") }
     }
     var didOfferLogin: Bool {
         get { value("didOfferLogin") as? Bool ?? false }

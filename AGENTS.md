@@ -57,8 +57,25 @@ Never broadly strip blank paragraphs/attrs to force exports through. Only known
 list-item marker metadata may be projected from an actual bullet/ordered parent;
 parent order, checked state, nesting/text/paragraphs and unknown/custom attrs stay
 strict. Keep export diagnostics content-free: bounded schema paths/categories,
-never note text, URLs or attribute values. Images are
-explicitly deferred pending safe authorized storage. One editable Rich/Source
+never note text, URLs or attribute values. Images are enabled only in the
+explicitly double-marked RAM/no-login Image Candidate. Normal builds remain
+Source fallback for images until actual WebKit/native/disk and manual gates
+pass. Read Docs/IMAGE-SUPPORT-IMPLEMENTATION.md before changing this boundary.
+Keep source/ProseMirror/Swift managed-reference admission aligned, independent
+folder grants, FD/no-follow/hash/exclusive publication, publication-before-insert,
+mapped pending decorations, capability-only previews and current-source portable
+copy. Never delete published assets on Undo/reset/failure or put preview URLs in
+canonical/clipboard state. Same-live-note image clipboard paste may resolve only
+the bounded retained page-local Slice through a random nonce and current
+generation, then native current-reference and on-disk hash verification under
+an existing grant. Never admit arbitrary image HTML/relative paths or treat MIME
+alone as authority. Clear clipboard provenance on load/clear/recovery; preserve
+mapped cancellation, strict parity and one-step history. Keep the image typing input rule publicly removed
+so a filtered image transaction cannot swallow the closing keystroke. Preserve BOM for portable copies via worker-owned
+NoteSession.copyBytes without advancing the original conflict baseline. Explicit
+WK callAsyncJavaScript continuations await responses; an await on its synchronous
+completion-handler overload does not do so. Mock scheme tasks are not WebKit
+acceptance. One editable Rich/Source
 toggle occupies the old preview position; do not bind it to read-only state.
 Switching settles current unsaved source under the model busy gate without saving
 or moving the file baseline. Failed conversion retains the originating editable

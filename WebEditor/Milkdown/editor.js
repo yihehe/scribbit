@@ -8,12 +8,14 @@ import {
   serializerCtx,
 } from "@milkdown/kit/core";
 import { Fragment, Slice } from "@milkdown/kit/prose/model";
-import { Plugin, EditorState, TextSelection } from "@milkdown/kit/prose/state";
-import { undo, redo, undoDepth, redoDepth } from "@milkdown/kit/prose/history";
-import { $prose } from "@milkdown/kit/utils";
-import { headingIdGenerator, textSchema, remarkLineBreak } from "@milkdown/kit/preset/commonmark";
+import { Plugin, EditorState, TextSelection, NodeSelection } from "@milkdown/kit/prose/state";
+import { undo, redo, undoDepth, redoDepth, closeHistory } from "@milkdown/kit/prose/history";
+import { $prose, $view } from "@milkdown/kit/utils";
+import { headingIdGenerator, textSchema, remarkLineBreak, imageSchema, insertImageInputRule } from "@milkdown/kit/preset/commonmark";
 import { blockConfig } from "@milkdown/kit/plugin/block";
 import { encodeWhitespace, whitespaceText, preservingSoftBreaks } from "./markdown-whitespace.js";
+import { staticImageSchema, imagePreview, containsHTMLImage, imageAttributes, imageIdentities } from "./markdown-images.js";
+import { createImageImport } from "./image-import.js";
 import "@milkdown/crepe/theme/common/style.css";
 import "@milkdown/crepe/theme/classic-dark.css";
 import "./style.css";
@@ -27,6 +29,12 @@ let generation = null,
 let crepe = null,
   pendingFlush = null,
   checkpointTimer = null;
+let imagesEnabled = false, imageCapabilities = {};
+let imageImport;
+// One bounded, immutable, page-local slice. Clipboard data is only a lookup
+// nonce, never authority for HTML paths, attributes or filesystem access.
+let imageClipboard = null;
+const imageClipboardType = "application/x-scribbit-image-copy";
 const maxImportSource = 1024 * 1024,
   maxSource = 64 * 1024 * 1024,
   maxJSON = 2 * 1024 * 1024;
@@ -114,6 +122,8 @@ const safePathKeys = new Set([
   "level",
   "language",
   "href",
+  "src",
+  "alt",
   "title",
   "isInline",
   "align",
@@ -289,10 +299,11 @@ function rejectUnsupportedSource(source) {
     );
   const ast = crepe.editor.action((ctx) => ctx.get(remarkCtx).parse(source));
   function visit(node, parent = null) {
-    if (["image", "imageReference"].includes(node.type))
-      throw new Error(
-        "Notes containing images open in Source because rich image editing is not supported yet.",
-      );
+    if (node.type === "imageReference") throw new Error("Reference-style images remain in Source.");
+    if (node.type === "image") {
+      if (!imagesEnabled) throw new Error("Notes containing images open in Source because image support is disabled.");
+      imageAttributes({src: node.url, alt: node.alt ?? "", title: node.title ?? ""});
+    }
     const emptyPlaceholder =
       isEmptyLineHTML(node) &&
       (["root", "listItem", "blockquote"].includes(parent?.type) ||
@@ -319,6 +330,7 @@ function rejectUnsupportedSource(source) {
 }
 function supportedDocument(doc) {
   doc.descendants((node) => {
+    if (node.type.name === "image" && imagesEnabled) { imageAttributes(node.attrs); return; }
     if (["image", "image-block", "html"].includes(node.type.name))
       throw new Error(
         "Image/HTML insertion is not enabled. Your draft is retained; Undo or use source mode.",
@@ -348,6 +360,7 @@ function safeImport(source) {
   return document;
 }
 function currentSnapshot(committed) {
+  if (imageImport?.pending()) throw new Error("Finish or cancel image import before saving, closing or copying.");
   const document = documentJSON();
   const unchanged =
     committed?.generation === generation &&
@@ -387,6 +400,10 @@ function completeFlush() {
   if (!pendingFlush || view().composing) return;
   const { id, inspection, committed } = pendingFlush;
   pendingFlush = null;
+  if (imageImport?.pending()) {
+    send("flushError", {id, message:"Finish or cancel image import before saving, closing or copying."});
+    return;
+  }
   lock(true);
   try {
     send("snapshot", {
@@ -404,14 +421,32 @@ function admitTransaction(tr) {
   if (!tr.docChanged || loading) return true;
   if (locked || readOnly) return false;
   try {
-    boundedDocumentJSON(tr.doc);
-    return true;
-  } catch {
-    fail(
-      "This edit exceeds the rich editor's size or nesting limit. Switch to Source and try again. Nothing was inserted.",
-    );
+    supportedDocument(tr.doc);
+    if (imageImport && !imageImport.admit(tr)) return false;
+  } catch (error) {
+    fail(error.message + " Nothing was inserted.");
     return false;
   }
+  try {
+    boundedDocumentJSON(tr.doc);
+  } catch {
+    fail("This edit exceeds the rich editor's size or nesting limit. Switch to Source and try again. Nothing was inserted.");
+    return false;
+  }
+  // Image attrs/marks/imports must be saveable BEFORE mutation, not merely retained as
+  // an unsaveable draft. Ordinary typing does not serialize on each keystroke.
+  if (imagesEnabled) {
+    const signature = doc => { const attrs=[];doc.descendants(node=>{if(node.type.name==='image')attrs.push([node.attrs,node.marks.map(mark=>mark.toJSON())]);});return JSON.stringify(attrs); };
+    if (signature(view().state.doc) !== signature(tr.doc)) {
+      try {
+        const source=crepe.editor.action(ctx=>ctx.get(serializerCtx)(tr.doc));
+        if (!sameExportDocument(tr.doc.toJSON(),parse(source).toJSON())) throw new Error('Image edit cannot preserve its Markdown semantics.');
+      } catch (error) {
+        fail(error.message + ' Nothing was inserted or changed.'); return false;
+      }
+    }
+  }
+  return true;
 }
 const integration = $prose(
   () =>
@@ -449,11 +484,65 @@ const integration = $prose(
       },
     }),
 );
+function copyManagedImages(v, event) {
+  if (!imagesEnabled || !event.clipboardData || v.state.selection.empty) return false;
+  const selected = v.state.selection.content();
+  if (!imageIdentities(selected.content).size) return false;
+  try {
+    if (imageImport.pending()) throw new Error("Finish or cancel image import before copying.");
+    if (bytes(JSON.stringify(selected.toJSON())) > maxJSON) throw new Error("Copied content exceeds the rich document limit.");
+    const copied = v.serializeForClipboard(selected);
+    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(32)),value=>value.toString(16).padStart(2,"0")).join("");
+    copied.dom.setAttribute("data-scribbit-image-copy",nonce);
+    event.clipboardData.clearData();
+    event.clipboardData.setData("text/html",copied.dom.outerHTML);
+    event.clipboardData.setData("text/plain",copied.text);
+    // HTML nonce fallback survives clipboard transports that discard custom
+    // MIME. Both resolve only the retained Slice, never the supplied HTML.
+    try {event.clipboardData.setData(imageClipboardType,nonce);} catch {}
+    imageClipboard = {nonce,generation,slice:copied.slice};
+    event.preventDefault();
+  } catch (error) { event.preventDefault(); fail(error.message); }
+  return true;
+}
+function sameNoteImageSlice(clipboard) {
+  if (!imageClipboard || imageClipboard.generation !== generation) return null;
+  let nonce = clipboard?.getData(imageClipboardType);
+  if (!nonce) {
+    const template=document.createElement("template");
+    template.innerHTML=clipboard?.getData("text/html") ?? "";
+    nonce=template.content.querySelector("[data-scribbit-image-copy]")?.getAttribute("data-scribbit-image-copy");
+  }
+  return nonce === imageClipboard.nonce ? imageClipboard.slice : null;
+}
 function handlePaste(_view, event, parsedSlice) {
   if (locked || readOnly) return true;
-  if (event.clipboardData?.files.length) {
+  const clipboard = event.clipboardData;
+  const ownSlice = imagesEnabled && sameNoteImageSlice(clipboard);
+  if (ownSlice) {
     event.preventDefault();
-    fail("Image paste is not supported yet. Nothing was inserted or written.");
+    imageImport.start(null,ownSlice);
+    return true;
+  }
+  // A user-triggered paste can expose its file via DataTransferItem even when
+  // FileList is empty. Do not inspect HTML first or resolve its image URLs:
+  // only actual event-owned Files enter the bounded native import pipeline.
+  const files = clipboard?.files?.length
+    ? Array.from(clipboard.files)
+    : Array.from(clipboard?.items ?? [])
+      .filter(item => item.kind === "file")
+      .map(item => item.getAsFile());
+  if (files.length) {
+    event.preventDefault();
+    if (!imagesEnabled) fail("Image paste is not supported while image support is disabled.");
+    else if (files.length !== 1) fail("Paste one static image at a time. Nothing was inserted.");
+    else if (!files[0]) fail("The pasted image file is unavailable. Use Choose Image instead. Nothing was inserted.");
+    else imageImport.start(files[0]);
+    return true;
+  }
+  if (containsHTMLImage(event.clipboardData?.getData("text/html") ?? "")) {
+    event.preventDefault();
+    fail("Image-rich HTML paste is not supported. Use Choose Image or paste one image file. Nothing was inserted.");
     return true;
   }
   // ProseMirror has already parsed clipboard HTML through the editor schema
@@ -503,10 +592,135 @@ function handlePaste(_view, event, parsedSlice) {
   }
   return true;
 }
+function setImagePreviews(previews) {
+  imageCapabilities = previews;
+  window.dispatchEvent(new Event("scribbit-image-previews"));
+}
+function editorImageView(node) {
+  let current = node, offscreen = false, geometry = null;
+  const dom = document.createElement("span");
+  dom.className = "scribbit-image-view";
+  dom.contentEditable = "false";
+  dom.draggable = false;
+  // Never expose native capability URLs through WebKit's image-address menu or
+  // selected-node dragging. Ordinary selection copy still uses schema HTML.
+  dom.addEventListener("contextmenu",event=>event.preventDefault());
+  dom.addEventListener("dragstart",event=>event.preventDefault());
+  const appendRetry = () => {
+    if (dom.querySelector("button")) return;
+    const retry = document.createElement("button");
+    retry.type = "button"; retry.textContent = "Authorize / Retry image";
+    retry.addEventListener("click", event => { event.preventDefault(); send("imagePermission"); });
+    dom.append(retry);
+  };
+  dom.addEventListener("error", event => { if (event.target.tagName === "IMG") appendRetry(); }, true);
+  const deferred = () => {
+    const box=document.createElement("span");box.className="scribbit-image deferred";
+    box.setAttribute("role","img");box.setAttribute("aria-label",current.attrs.alt || "Image");
+    box.style.display="block";box.style.width=geometry.width+"px";box.style.maxWidth="100%";
+    box.style.aspectRatio=`${geometry.width} / ${geometry.height}`;
+    dom.replaceChildren(box);
+  };
+  const releasePreview = () => {
+    const image=dom.querySelector(".scribbit-image img");
+    if (!image?.complete || !image.naturalWidth || !image.naturalHeight) return;
+    geometry={width:image.naturalWidth,height:image.naturalHeight};
+    image.removeAttribute("src");deferred();
+  };
+  dom.addEventListener("load",event=>{
+    if(event.target.tagName==='IMG' && event.target.naturalWidth && event.target.naturalHeight) {
+      geometry={width:event.target.naturalWidth,height:event.target.naturalHeight};
+      if(offscreen)releasePreview();
+    }
+  },true);
+  const refresh = () => {
+    if (offscreen && geometry && imageCapabilities[current.attrs.src]) { deferred(); return; }
+    const preview = imagePreview(current, imageCapabilities[current.attrs.src]);
+    const image=preview.dom.querySelector("img");
+    if(image && geometry){image.width=geometry.width;image.height=geometry.height;}
+    dom.replaceChildren(preview.dom);
+    if (!imageCapabilities[current.attrs.src] || preview.dom.classList.contains("unavailable")) {
+      appendRetry();
+    }
+  };
+  refresh();
+  window.addEventListener("scribbit-image-previews", refresh);
+  const observer=typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries=>{
+    for(const entry of entries) {
+      if(entry.target!==dom)continue;
+      const wasOffscreen=offscreen;offscreen=!entry.isIntersecting;
+      if(offscreen)releasePreview();else if(wasOffscreen)refresh();
+    }
+  },{rootMargin:"200px 0px"});
+  observer?.observe(dom);
+  return {dom, ignoreMutation: () => true, stopEvent: event => event.type === "dragstart" || !!event.target.closest?.("button"),
+    selectNode(){dom.classList.add("ProseMirror-selectednode");dom.draggable=false;},
+    deselectNode(){dom.classList.remove("ProseMirror-selectednode");dom.draggable=false;},
+    update(next) { if (next.type.name !== "image") return false; if(next.attrs.src!==current.attrs.src)geometry=null; current = next; refresh(); return true; },
+    destroy() { observer?.disconnect(); window.removeEventListener("scribbit-image-previews", refresh); }};
+}
+function analyzeImages(source) {
+  if (bytes(source) > maxSource) throw new Error("Source exceeds the 64 MiB copy-analysis bound.");
+  const ast = crepe.editor.action(ctx => ctx.get(remarkCtx).parse(source));
+  const pending = [[ast,0]], references = new Set();
+  let count = 0, unknown = false;
+  while (pending.length) {
+    const [node,depth] = pending.pop();
+    if (++count > 250000 || depth >= 100) throw new Error("Source is too complex for safe image-copy analysis.");
+    if (node.type === "imageReference") throw new Error("Reference-style images require Source and cannot be copied portably yet.");
+    if (node.type === "image") {
+      imageAttributes({src:node.url,alt:node.alt ?? "",title:node.title ?? ""}); references.add(node.url);
+    }
+    if (["html","yaml","toml","mdxJsxFlowElement","mdxjsEsm"].includes(node.type)) {
+      if (node.type === "html" && containsHTMLImage(node.value ?? "")) throw new Error("HTML images cannot be copied portably.");
+      // Do not call CSS backgrounds, media attributes or opaque extensions
+      // image-free merely because no standard image node was produced. Only
+      // the existing exact empty-line <br> placeholder is known resource-free.
+      if (!(node.type === "html" && isEmptyLineHTML(node))) unknown = true;
+    }
+    for (const child of node.children ?? []) pending.push([child,depth+1]);
+  }
+  if (unknown) throw new Error("Unsupported source constructs prevent trustworthy image-copy analysis. No portable copy was written.");
+  return [...references];
+}
 window.scribbit = {
+  analyzeImages,
+  beginImageImport() { return imageImport.start(); },
+  imagePreflight(payload) { if (payload.generation === generation) return imageImport.preflight(payload); return false; },
+  imageComplete(payload) {
+    if (payload.generation !== generation || imageImport.id() !== payload.id) return false;
+    const inserted = imageImport.complete(payload);
+    if (inserted) setImagePreviews(payload.previews ?? imageCapabilities);
+    return inserted;
+  },
+  imageFailed(payload) {
+    if (payload.generation !== generation || imageImport.id() !== payload.id) return false;
+    imageImport.cancel(false); if (payload.message) fail(payload.message); return true;
+  },
+  cancelImageImport() { return imageImport.cancel(); },
+  imagePreviews(payload) { if (payload.generation === generation) setImagePreviews(payload.previews); },
+  selectedImage() {
+    if (imageImport.pending()) throw new Error("Finish or cancel image import first.");
+    const v = view(), node = v.state.selection.node;
+    if (node?.type.name !== "image") throw new Error("Select an image first.");
+    return {position:v.state.selection.from,attrs:node.attrs,revision};
+  },
+  describeImage(payload) {
+    const v = view(), node = v.state.doc.nodeAt(payload.position);
+    if (locked || readOnly || revision !== payload.revision || node?.type.name !== "image" || !sameTree(node.attrs,payload.attrs)) return false;
+    const attrs = {...node.attrs, alt:payload.alt}; imageAttributes(attrs);
+    const tr=closeHistory(v.state.tr.setNodeMarkup(payload.position,undefined,attrs));
+    v.dispatch(tr);
+    if (!sameTree(v.state.doc.nodeAt(payload.position)?.attrs,attrs)) return false;
+    v.dispatch(closeHistory(v.state.tr)); return true;
+  },
   load(payload) {
+    imageImport?.cancel(false);
+    imageClipboard = null;
     loading = true;
     generation = payload.generation;
+    imagesEnabled = payload.imagesEnabled === true;
+    setImagePreviews(payload.previews ?? {});
     pendingFlush = null;
     clearTimeout(checkpointTimer);
     lock(true);
@@ -566,12 +780,14 @@ window.scribbit = {
     if (!locked && !readOnly) view().focus();
   },
   undo() {
+    if (imageImport?.cancel()) return;
     if (!locked && !readOnly) {
       const v = view();
       undo(v.state, v.dispatch);
     }
   },
   redo() {
+    if (imageImport?.cancel()) return;
     if (!locked && !readOnly) {
       const v = view();
       redo(v.state, v.dispatch);
@@ -583,7 +799,10 @@ window.scribbit = {
   },
   clear(expected) {
     if (generation !== expected) return;
+    imageImport?.cancel(false);
+    imageClipboard = null;
     generation = null;
+    imageCapabilities = {};
     pendingFlush = null;
     clearTimeout(checkpointTimer);
     loading = true;
@@ -592,8 +811,12 @@ window.scribbit = {
     replaceDocument({ type: "doc", content: [{ type: "paragraph" }] });
   },
   restore(payload) {
+    imageImport?.cancel(false);
+    imageClipboard = null;
     loading = true;
     generation = payload.generation;
+    imagesEnabled = payload.imagesEnabled === true;
+    setImagePreviews(payload.previews ?? {});
     replaceDocument(payload.document);
     revision = payload.revision;
     loading = false;
@@ -614,10 +837,12 @@ async function boot() {
       [Crepe.Feature.Placeholder]: false,
     },
   });
-  // Replace only two preset extension points; keep the rest of the editor,
-  // Markdown pipeline, and strict export comparison unchanged.
-  await crepe.editor.remove([textSchema, ...remarkLineBreak]);
-  crepe.editor.use([whitespaceText, ...preservingSoftBreaks]);
+  // Public schema/remark extensions only. Disable the image typing input rule:
+  // unsupported image attrs must not swallow the final typed character when a
+  // filtered rule transaction is rejected. Chooser/paste and Source import own
+  // explicit images; upstream commands/serializer and other typing rules remain.
+  await crepe.editor.remove([textSchema, ...remarkLineBreak, imageSchema, insertImageInputRule]);
+  crepe.editor.use([whitespaceText, ...preservingSoftBreaks, staticImageSchema]);
   crepe.editor.config((ctx) => {
     // Normal text retains upstream Markdown escaping. The serializer-only
     // whitespace leaf emits bounded character references, never arbitrary HTML.
@@ -644,7 +869,24 @@ async function boot() {
       // Leave ProseMirror's rich HTML serialization intact. Plain-text-only
       // destinations receive readable text, not Milkdown's Markdown fallback.
       clipboardTextSerializer: (slice) =>
-        slice.content.textBetween(0, slice.content.size, "\n"),
+        slice.content.textBetween(0, slice.content.size, "\n", (node) =>
+          node.type.name === "image"
+            ? node.attrs.alt || "[Image]"
+            : node.type.spec.leafText?.(node) ?? ""),
+      handleDOMEvents: {
+        ...options.handleDOMEvents,
+        copy: copyManagedImages,
+        // ProseMirror's default cut omits the same-note nonce, so its paste
+        // would be refused as image-rich HTML. Copy through the retained Slice,
+        // then delete the selection only if that copy succeeded.
+        cut: (v, event) => {
+          const previous = imageClipboard;
+          if (!copyManagedImages(v, event)) return false;
+          if (imageClipboard !== previous && !locked && !readOnly)
+            v.dispatch(v.state.tr.deleteSelection().scrollIntoView().setMeta("uiEvent", "cut"));
+          return true;
+        },
+      },
       handlePaste,
       handleDrop: (_view, event) => {
         event.preventDefault();
@@ -653,7 +895,10 @@ async function boot() {
       },
     }));
   });
+  imageImport = createImageImport({view,send,fail,enabled:()=>imagesEnabled,editable:()=>!locked && !readOnly});
+  crepe.editor.use($prose(() => imageImport.plugin));
   crepe.editor.use(integration);
+  crepe.editor.use($view(staticImageSchema.node, () => editorImageView));
   await crepe.create();
   lock(true);
   if (new URL(location.href).searchParams.has("test"))
@@ -670,6 +915,10 @@ async function boot() {
       exportDifference,
       boundedDocumentJSON,
       admitTransaction,
+      imagePreview,
+      imageImport,
+      NodeSelection,
+      analyzeImages,
     };
   send("ready");
 }

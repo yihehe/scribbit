@@ -222,10 +222,35 @@ and still save/switch to Source, up to the normal file limit; a 2 MiB canonical
 rich-document quota rejects oversized edits before inserting them.
 
 Lists, tasks, code fences/highlighting, headings, tables and ordinary links are
-supported. Images and image paste/drop are not yet enabled. Clean close/save and
+supported. Normal builds still leave images in Source and disable image insertion. Rich HTML pastes
+containing images are rejected as a whole rather than silently losing an image. Clean close/save and
 Undo-to-baseline preserve original Markdown bytes, including BOM/CRLF; actual
 rich edits can normalize Markdown spelling/layout after semantic checks. Keep
 backups for valuable notes. See [editor behavior and limits](Docs/MILKDOWN-EDITOR.md).
+
+### Image evaluation candidate
+
+The separate, explicitly marked Image Candidate implements local images in
+Markdown: Choose Image or paste one PNG/JPEG/TIFF, authorize the note's parent
+folder, and store immutable PNGs in a sibling `.assets` folder. Untitled notes
+must be saved first, then insertion repeated. Image descriptions edit alt text;
+titles stay independent. Missing images retain their references/placeholders and
+do not prevent ordinary text saves. Save a Copy carries verified referenced
+assets and requires a new destination filename for image-bearing notes. Undo,
+Reset and failed saves never delete published images.
+Copy/paste of managed images, optionally with adjacent formatted text, is
+supported within the same live note after fresh native asset verification.
+Copies from another note/app, stale copies after reload/recovery, and missing or
+unauthorized assets fail without partial insertion. Use Choose Image for those
+cases. External image-rich HTML remains unsupported; no image URLs are fetched.
+
+`Scripts/build-image-candidate.sh` builds but does not launch a separate signed
+RAM-settings/no-login app. It does not replace the running app or enable normal
+builds. Authorized actual WebKit/native GUI suites pass on the final review
+candidate, with earlier intermittent native failures recorded separately.
+Broader OS clipboard/permissions, VoiceOver and whole-app memory acceptance
+remain incomplete; do not treat the candidate as
+production-validated. See [image behavior, limits and testing](Docs/IMAGE-SUPPORT-IMPLEMENTATION.md).
 
 Idle work is event-driven: no app-owned recurring polling/network timers or
 Markdown parsing while hidden. Native file/parent observations invalidate the

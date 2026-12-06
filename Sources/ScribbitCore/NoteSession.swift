@@ -59,6 +59,19 @@ public final class NoteSession {
         decodedBaseline = text
     }
 
+    /// Export a captured CURRENT text buffer using this session's encoding
+    /// marker, without reading/writing or moving its conflict baseline. Image-
+    /// bearing portable copies need the raw BOM even though UTF-8 decoding
+    /// removed it from the editable String. Asset ownership stays elsewhere.
+    public func copyBytes(for source:String) throws -> Data {
+        guard isOpen else { throw NoteError.notOpen }
+        var bytes=Data(source.utf8)
+        let bom=Data([0xEF,0xBB,0xBF])
+        if baseline.starts(with:bom), !bytes.starts(with:bom) {bytes=bom+bytes}
+        guard bytes.count <= DiskNoteStore.maximumBytes else {throw NoteError.tooLarge}
+        return bytes
+    }
+
     public func close() throws {
         guard isOpen else { return }
         try save()

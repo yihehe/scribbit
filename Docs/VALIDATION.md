@@ -1,5 +1,81 @@
 # Validation record
 
+## Resumed image review — November 20, 2026
+
+| Check | Evidence |
+| --- | --- |
+| Bundled JS/JSDOM | 79 tests pass; generated-copy same-note images preserve src/alt/title, formatted adjacent text and one-step Undo/save parity; forged/stale/cross-note/missing/cancelled rejection plus text-only and raw-file routing regressions |
+| Swift/native/filesystem | 215 tests in 31 suites pass with authorized host coordination/bookmark access; current-note copied-reference inventory validation added |
+| Offline CI / shell | 26 Python tests and three shell runner contracts pass |
+| Actual WebKit / native disk / clipboard | Full rich suite PASS on final review bundle, including 12 shared parity cases and every image gate |
+| Native GUI | Full native suite PASS on the same final bundle; two earlier intermittent failures remain recorded, root cause unproven |
+| User clarification / cause | Rejected selection contained an image, not text alone; old MVP rejected its own image HTML. Retained-Slice/native-verification path implemented, user reports same-note paste works manually |
+
+Final bundle: build/image-final-review/Scribbit Image Candidate.app, bundle ID
+com.stephenhe.Scribbit.candidate.images, strict signature verified. Executable
+SHA-256: e8a691ad03651e5006cdd1647a14ffdc76b548b36252c48184608d2b20e51f9c.
+Exact-bundle GUI logs: build/image-final-review-rich/run.log and
+build/image-final-review-native/run.log. Final unit/offline/build logs:
+build/image-final-review/. Bundled 79-test evidence: build/image-same-note-review/.
+Existing running manual-review candidate was
+not stopped, replaced or relaunched. No real notes/preferences/clipboard were
+read by this review. GUI suites ran only after explicit user authorization.
+Broader physical clipboard/picker/permissions, VoiceOver and whole-app/WebKit
+resource acceptance remain incomplete; normal-build images remain gated off.
+
+### Failed runs preserved and oracle correction
+
+| Output directory under build/ | Observation |
+| --- | --- |
+| image-gui-acceptance-nov20-rich | Global 60-second timeout after recovery; old CSP probe waited for a fourth violation event that WebKit did not emit for file |
+| image-gui-acceptance-nov20-native | Explicit reopen selection correct but key/editable false and panel responder; cause unproven |
+| image-gui-diagnose-native1 | Unchanged-candidate full native PASS |
+| image-gui-hardening1-rich | Strict native-bounded probe failed promptly: CSP events observed for blob/data/https only, about 1.07 seconds |
+| image-gui-hardening2-rich | Full rich PASS with separate actual file-access denial evidence |
+| image-gui-hardening2-native | Existing posted Shift-Tab fixture failed, selection 113 versus expected 110; cause unproven |
+| image-final-review-native and image-final-review-rich | Both full suites PASS on the exact final bundle; no production native focus/input changes or relaxed assertions |
+
+Production CSP is unchanged. The corrected oracle requires the exact restrictive
+img-src policy, explicit https/data/blob violations, and load error plus zero
+decoded dimensions for all four sources including a known-valid fixture file.
+File access denial is not falsely described as an observed file CSP event.
+Native-bounded event collection replaces 100 potentially throttled browser
+timers; an eight-second per-JavaScript harness deadline improves diagnostics,
+without extending the global 60-second watchdog. See the implementation record
+for full chronology and remaining acceptance.
+
+## Integrated image candidate — November 19, 2026
+
+Implementation now includes candidate-only admission, native chooser/paste and
+folder renewal, mapped import/cancellation/history, alt description, secure lazy
+previews, current-source portable copy and recovery. Normal builds remain gated
+off; only an explicitly double-marked RAM/no-login Image Candidate enables it.
+
+| Evidence | Scope |
+| --- | --- |
+| Bundled JS/JSDOM | 72 tests passed, including existing 285 must-save text edits and image lifecycle, source-copy, snapshot/clipboard, attr/saveability and offscreen presentation guards |
+| Swift/native/filesystem | 214 tests in 31 suites passed; no GUI launched; synthetic real-file copy and raw BOM/CRLF preservation included |
+| Resource fixture | 15,597,596-byte / 16MP JPEG passes input cap, rejects PNG expansion beyond 32 MiB without downsampling; approximately 1.1–1.2 seconds direct normalizer component time, not UI/WebKit performance |
+| Actual WebKit image gate | Implemented and compiled, NOT RUN; all new RICH_IMAGE_* markers required by wrapper |
+| Manual/resource acceptance | Physical paste/chooser/grants/revocation, VoiceOver, focus/scroll and native-plus-WebKit process measurements remain pending |
+
+See [IMAGE-SUPPORT-IMPLEMENTATION.md](IMAGE-SUPPORT-IMPLEMENTATION.md) for exact
+boundaries and reproduction. No production image rollout, real user data,
+preferences, clipboard, login registration, app replacement, commit or push.
+The earlier foundation checkpoint below is historical, not the current scope.
+
+## Image foundation checkpoint — November 19, 2026
+
+**Not enabled or complete.** Public image schema/clipboard proof, native bounded
+normalization/immutable publication, directory-grant primitives and the opaque
+preview-handler foundation are implemented. Full evidence, commands and explicit
+remaining phases are in [IMAGE-SUPPORT-IMPLEMENTATION.md](IMAGE-SUPPORT-IMPLEMENTATION.md).
+The bundled JS suite passes 52 tests; host Swift suite passes 192 tests in 30
+suites; offline helpers pass 26 tests. Source/ProseMirror/native image admission
+still reject images, CSP still denies them, and no import UI is exposed.
+Actual WebKit/native/disk image acceptance, chooser/paste/history/portable-copy
+integration and whole-app measurements are NOT claimed. No GUI launch performed.
+
 ## Disable selection formatting toolbar — November 19, 2026
 
 The floating bold/italic selection popup is disabled through the built-in

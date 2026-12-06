@@ -70,6 +70,8 @@ await writeFile(
 const inputs = [
   "WebEditor/Milkdown/editor.js",
   "WebEditor/Milkdown/markdown-whitespace.js",
+  "WebEditor/Milkdown/markdown-images.js",
+  "WebEditor/Milkdown/image-import.js",
   "WebEditor/Milkdown/style.css",
   "WebEditor/Milkdown/package.json",
   "WebEditor/Milkdown/package-lock.json",
