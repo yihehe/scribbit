@@ -3,6 +3,18 @@ import Foundation
 /// Separate from the selected-note bookmark. Only an explicit directory choice
 /// may create this grant. A lease balances security-scoped access for worker I/O
 /// and never owns/deletes user files. Not wired to import until lifecycle gates.
+/// When opening a note should ask for its folder grant. Notes that already
+/// reference managed images require it; otherwise it is offered once per note
+/// and session on an explicit open, and insertion asks on demand after a decline.
+enum ImageFolderOpenRequest: Equatable {
+    case none, optional, required
+    static func decide(hasGrant: Bool, hasImages: Bool, explicitOpen: Bool, declinedThisSession: Bool) -> Self {
+        if hasGrant { return .none }
+        if hasImages { return .required }
+        return explicitOpen && !declinedThisSession ? .optional : .none
+    }
+}
+
 final class ImageFolderAuthorization {
     final class Lease {
         let url: URL

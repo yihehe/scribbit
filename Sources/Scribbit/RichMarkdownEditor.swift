@@ -739,7 +739,7 @@ extension RichMarkdownEditor {
                 guard let lease = try await imageFolderGrant?(url,origin != "sameNote",false) else {
                     await imageFailure(origin == "sameNote"
                         ? "Authorize this note's image folder, then copy and paste the image again. Nothing was inserted."
-                        : "Image import cancelled. Text and selection are unchanged.",id:id,expected:expected); return
+                        : "Image folder access was not granted, so the image was not inserted. Text and selection are unchanged.",id:id,expected:expected); return
                 }
                 guard imageRequest?.id == id, generation == expected, !Task.isCancelled else { return }
                 imageLease = lease

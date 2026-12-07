@@ -38,3 +38,17 @@ extension ImageFolderAuthorizationTests {
         withExtendedLifetime(lease){}
     }
 }
+
+extension ImageFolderAuthorizationTests {
+    @Test func openTimeRequestIsRequiredForImageNotesAndOfferedOnceOtherwise() {
+        typealias R = ImageFolderOpenRequest
+        // An existing grant never prompts.
+        #expect(R.decide(hasGrant: true, hasImages: true, explicitOpen: true, declinedThisSession: false) == .none)
+        // Notes with images require the grant on every open, even hover reopen or after a decline.
+        #expect(R.decide(hasGrant: false, hasImages: true, explicitOpen: false, declinedThisSession: true) == .required)
+        // Image-free notes: offered on an explicit open, not after a decline, not on reopen.
+        #expect(R.decide(hasGrant: false, hasImages: false, explicitOpen: true, declinedThisSession: false) == .optional)
+        #expect(R.decide(hasGrant: false, hasImages: false, explicitOpen: true, declinedThisSession: true) == .none)
+        #expect(R.decide(hasGrant: false, hasImages: false, explicitOpen: false, declinedThisSession: false) == .none)
+    }
+}
