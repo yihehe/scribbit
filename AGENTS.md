@@ -165,7 +165,12 @@ authorization. Incognito: no external session/vault logging or activity uploads.
   delayed layout retry. Keep native NSApp.mainMenu responder/keyboard actions.
   Error recovery stays visible outside the disclosure.
   Toggling information/settings must retain native selection and undo.
-  Cmd-Return must work even while Done is hidden.
+  Cmd-Return must keep working while the information section is collapsed.
+  The settings popup has no Done, Save Now, Save a Copy, image or Authorize
+  Image Folder buttons: shortcuts, save-on-close, the error-bar Save a Copy and
+  the image prompts cover them. NSApp.mainMenu is never shown (LSUIElement);
+  give every item a key equivalent. The popup's Keyboard Shortcuts list is
+  derived from that menu, so new shortcuts appear there automatically.
 - Pin/Preview are togglable icon buttons, with selected appearance and accessible
   state—not preference checkboxes. About contains only the app icon, bundle name,
   version, dismissal, and the secondary Reset App action; do not put usage/help
@@ -244,6 +249,10 @@ authorization. Incognito: no external session/vault logging or activity uploads.
   Keep it independent of exit/animation clocks. Delay changes may restart pending
   work but must not reset `HoverGate` or close-until-exit suppression.
   The slider lives in the settings popup. Isolated settings remain RAM-only.
+- Open content height uses validated `NoteHeight`, default 460 pt, range
+  280–860 pt in 20 pt steps; `NotchGeometry` still caps it to the screen. The
+  settings slider applies it live by reconfiguring the open presenter, never
+  mid-transition. Reset App restores the default.
 - File pickers and alerts inhibit automatic close. Retain selected-file scoped
   access while hidden for observation; balance it on successful switch/termination.
 - Prefer changes with deterministic unit/integration tests for credible behavior.

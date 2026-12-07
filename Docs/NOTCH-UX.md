@@ -14,7 +14,7 @@ Changing the rate during motion only affects subsequent transitions.
 | Aspect | Implementation |
 | --- | --- |
 | Resting left wing | Optional 36-point pencil wing; one contour connects it to the cutout, with an offset-aware morph into/out of the editor |
-| Information and settings | Bottom disclosure contains file/full path, togglable pin/preview icon buttons, and settings gear. The always-visible footer has a quiet frog/Scribbit mark at left and native chevron at center, in a 20-point row with 8-point top padding. Cmd-comma opens settings even when collapsed; no persistent menu-bar icon |
+| Information and settings | Bottom disclosure contains file/full path, togglable pin/preview icon buttons, and settings gear. The always-visible footer has a quiet frog/Scribbit mark at left and native chevron at center, in a 20-point row with 8-point top padding. Cmd-comma opens settings even when collapsed; no persistent menu-bar icon. The section slides up from behind the footer and back down, clipped so the editor's immediate resize stays hidden. Settings opens below its anchor and holds Launch at Login, Note height, Hover to open, Animation speed, the Note file actions, a Keyboard Shortcuts page shown in place, About and Quit |
 | Attached surface | Black silhouette reaches the screen's top edge, concave shoulders and rounded bottom corners; content stays below the physical camera |
 | Width expansion | Perceptual duration 0.44 s, bounce 0.25 |
 | Height expansion | Perceptual duration 0.38 s, bounce 0.22 |
@@ -27,7 +27,7 @@ Changing the rate during motion only affects subsequent transitions.
 | Open-surface pointer grace | Hover dismissal allows 48 pt beyond each horizontal edge and 24 pt below the open surface, clipped to its display. The closed trigger and actual click contour do not grow |
 | Focus | Menu and completed hover openings restore the note and focus its editor at the restored selection before the opening animation starts; type without clicking, even while the notch is still expanding |
 | Reopen | Scroll offset and caret/selection are in place while the panel is still hidden; nothing scrolls, refocuses or moves once content is visible |
-| Pin | Keeps the note open across pointer exit, outside clicks, and app deactivation; Done/Escape/normal quit still save and close |
+| Pin | Keeps the note open across pointer exit, outside clicks, and app deactivation; Escape/Cmd-Return/Cmd-W/normal quit still save and close |
 | Working-surface holds | Settings popup, menus, dialogs, file I/O, and active pointer drags inhibit hover dismissal |
 | About | Native panel-parented sheet with app icon/name/version and Close only; at panel level, below camera-safe content boundary |
 | Accessibility | Reduce Motion uses a 140 ms fade, without the size spring or content growth |

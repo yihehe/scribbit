@@ -189,19 +189,21 @@ These are not claimed as passed by unit tests or screenshots.
 | Accidental entry | At a nonzero delay, cross the trigger before its dwell completes | No editor; 0 ms intentionally skips the dwell filter |
 | Reentry suppression | Open, Escape with pointer still in trigger | Stays hidden until leave and reenter |
 | Alternative open | Reopen running Scribbit from Finder/Spotlight; expand chevron/use VoiceOver on gear | Surface opens with the same file or RAM-only untitled draft; no menu-bar status icon |
-| Bottom disclosure | Toggle chevron; inspect/copy path; click pin/preview; edit/undo/select before/after | Icon buttons, not checkboxes; selected appearance/accessible On/Off state; full path and gear inside section only; same native editor/source/history |
+| Bottom disclosure | Toggle chevron open and closed, also at 0.5× speed; inspect/copy path; click pin/preview; edit/undo/select before/after | Slides from behind the footer both ways without a visible editor jump; icon buttons, not checkboxes; selected appearance/accessible On/Off state; full path and gear inside section only; same native editor/source/history |
 | Footer branding | Inspect source/preview/untitled with disclosure collapsed/expanded, and closed-wing preference on/off | Small frog/Scribbit mark stays at bottom-left of open surface; centered chevron and Cmd-comma still work; 8-point gap above logo/control row; optional closed wing remains independent |
-| Settings popup | Gear when expanded; Cmd-comma when collapsed; move into popup, Escape, click outside | Popup has other preferences/actions but no pin/preview; visible chevron anchors collapsed keyboard path; Escape dismisses popup first |
+| Settings popup | Gear when expanded; Cmd-comma when collapsed; move into popup, Escape, click outside | Popup opens below its anchor; has other preferences/actions but no pin/preview, Done, Save Now, Save a Copy or image buttons; visible chevron anchors collapsed keyboard path; Escape dismisses popup first |
+| Keyboard Shortcuts | Settings → Keyboard Shortcuts, then ‹ Settings; press ⇧⌘I and ⌥⌘I in rich mode | Page replaces settings in the same popover and resizes it; Application/Note/Editing groups match the working shortcuts; image chooser and description sheet open |
+| Note height | Drag Note height from 280 to 860 pt with the note open; quit/relaunch; Reset App | Surface resizes live and the popup follows the gear; value persists; capped to the screen; Reset returns 460 pt |
 | About | Settings → About on current display; inspect icon/content and close | App icon, name/version and reachable Close only; sheet remains above note surface and below camera-safe top |
 | No-file settings | First launch/cancel selection, expand chevron or Cmd-comma | Choose/New, preferences and Quit reachable; no empty writable file substituted |
 | Animation speed | Use popup slider at 0.5×, 1×, 2×; quit/reopen; try Reduce Motion | Rate persists, shape/content stay synchronized, Reduce Motion remains short fade |
 | Native editing | Select, undo/redo, Cmd-F, paste, non-Latin IME, emoji | Correct source and focus, find bar usable |
 | Hover exit / pin | Open via hover, leave, reenter within 180 ms, then pin and leave | Reentry cancels; unpinned exit saves/collapses; pin holds surface |
-| Close paths | Edit distinct marker and try Done, Escape, Cmd-W, outside click, switch app, normal Quit separately | Marker saved on every path |
+| Close paths | Edit distinct marker and try Cmd-Return, Escape, Cmd-W, outside click, switch app, normal Quit separately | Marker saved on every path |
 | No stale reopen | Close, edit file in another editor, reopen | External version is loaded |
 | Last edit position | Place caret/select text near end of long note; close/reopen by menu and hover; type without clicking; toggle preview | Position restored; unchanged source preserves viewport independently, changed source shows the caret; both open paths focus the editor and typing inserts/replaces at the restored position, in Source and rich modes, including a key pressed while the notch is still opening; nothing jumps or scrolls after it opens |
 | Independent scroll | Leave caret near the start, scroll far down to read, close/reopen without changing the file; repeat after an external edit | Unchanged source restores the reading viewport without moving the caret; changed source shows the clamped caret instead |
-| Conflict | Edit here, change same file in another editor, Done | Editor stays open; external bytes are intact |
+| Conflict | Edit here, change same file in another editor, Cmd-Return | Editor stays open; external bytes are intact |
 | Recovery | Save a Copy to another path; cancel reload, then confirm reload | Copy preserves buffer; cancel retains; confirmation reloads |
 | Save failure | Remove write permission from disposable parent folder, edit and close | Error and open buffer; retry after restoring access |
 | Normal quit failure | Repeat above, then Quit | Quit is refused; buffer remains |

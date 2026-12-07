@@ -48,60 +48,70 @@ struct NoteView: View {
                     }
                 }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
             }
-            if model.controlsExpanded {
-                Divider()
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(model.filename).font(.headline).lineLimit(1)
-                    if let url = model.url {
-                        Text(url.path)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .lineLimit(2)
-                            .truncationMode(.middle)
-                            .help(url.path)
-                            .accessibilityLabel("File path: \(url.path)")
-                            .accessibilityIdentifier("noteFilePath")
-                    }
-                    Text(model.isUntitled ? "RAM-only draft · not saved" : model.isOpen
-                        ? (model.isDirty ? "Unsaved edits · saves when closed" : "File-backed note")
-                        : "No note open")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if richEditor == nil {
-                        HStack {
-                            Text(model.preview ? "Read-only preview" : "UTF-8 · ⌘S to save")
-                            Spacer()
-                            Text("Esc / ⌘↵ to close")
-                        }.font(.caption).foregroundStyle(.secondary)
-                    }
-                    HStack(spacing: 14) {
-                        Group {
-                            EditorModeButton(isOn: model.pinned,
-                                symbol: model.pinned ? "pin.fill" : "pin",
-                                label: "Pin note open",
-                                help: model.pinned ? "Unpin: close when pointer leaves" : "Pin note open",
-                                identifier: "pinNote", action: { model.pinned.toggle() })
-                            if let richEditor {
-                                RichEditorModeButton(editor: richEditor, action: toggleEditorMode)
-                            } else {
-                                EditorModeButton(isOn: model.preview,
-                                    symbol: model.preview ? "pencil" : "eye",
-                                    label: "Markdown preview",
-                                    help: model.preview ? "Edit plain-text source" : "Preview Markdown",
-                                    identifier: "previewMarkdown", action: { model.preview.toggle() })
+            // The editor is an AppKit view and takes its new height at once, so
+            // the section slides up from behind the footer inside a clipped
+            // container instead of fading; the same motion runs both ways.
+            VStack(spacing: 0) {
+                if model.controlsExpanded {
+                    VStack(spacing: 0) {
+                        Divider()
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(model.filename).font(.headline).lineLimit(1)
+                            if let url = model.url {
+                                Text(url.path)
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                                    .lineLimit(2)
+                                    .truncationMode(.middle)
+                                    .help(url.path)
+                                    .accessibilityLabel("File path: \(url.path)")
+                                    .accessibilityIdentifier("noteFilePath")
                             }
-                        }.disabled(!model.isOpen)
-                        Spacer()
-                        NotchControlButton(symbol: "gearshape", identifier: "openSettings",
-                            label: "Open Scribbit settings", help: "Settings (⌘,)",
-                            action: showSettings)
-                            .frame(width: 28, height: 22)
+                            Text(model.isUntitled ? "RAM-only draft · not saved" : model.isOpen
+                                ? (model.isDirty ? "Unsaved edits · saves when closed" : "File-backed note")
+                                : "No note open")
+                                .font(.caption).foregroundStyle(.secondary)
+                            if richEditor == nil {
+                                HStack {
+                                    Text(model.preview ? "Read-only preview" : "UTF-8 · ⌘S to save")
+                                    Spacer()
+                                    Text("Esc / ⌘↵ to close")
+                                }.font(.caption).foregroundStyle(.secondary)
+                            }
+                            HStack(spacing: 14) {
+                                Group {
+                                    EditorModeButton(isOn: model.pinned,
+                                        symbol: model.pinned ? "pin.fill" : "pin",
+                                        label: "Pin note open",
+                                        help: model.pinned ? "Unpin: close when pointer leaves" : "Pin note open",
+                                        identifier: "pinNote", action: { model.pinned.toggle() })
+                                    if let richEditor {
+                                        RichEditorModeButton(editor: richEditor, action: toggleEditorMode)
+                                    } else {
+                                        EditorModeButton(isOn: model.preview,
+                                            symbol: model.preview ? "pencil" : "eye",
+                                            label: "Markdown preview",
+                                            help: model.preview ? "Edit plain-text source" : "Preview Markdown",
+                                            identifier: "previewMarkdown", action: { model.preview.toggle() })
+                                    }
+                                }.disabled(!model.isOpen)
+                                Spacer()
+                                NotchControlButton(symbol: "gearshape", identifier: "openSettings",
+                                    label: "Open Scribbit settings", help: "Settings (⌘,)",
+                                    action: showSettings)
+                                    .frame(width: 28, height: 22)
+                            }
+                        }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 4)
+                        .accessibilityIdentifier("noteInformation")
                     }
-                }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 4)
-                .accessibilityIdentifier("noteInformation")
+                    .background(Color(white: 0.035))
+                    .transition(.move(edge: .bottom))
+                }
             }
+            .clipped()
             NoteFooter(isExpanded: model.controlsExpanded) {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: AnimationSpeed.duration(0.16, rate: model.animationSpeed))) {
+                withAnimation(reduceMotion ? nil : .smooth(duration: AnimationSpeed.duration(0.22, rate: model.animationSpeed))) {
                     model.controlsExpanded.toggle()
                 }
             }

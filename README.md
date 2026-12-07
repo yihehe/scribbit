@@ -82,11 +82,12 @@ target, not the symlink itself. Create does not truncate an existing file.
 | Hover over notch/top-center strip for the configured delay | Validated note snapshot, then editor opens below the camera; default 100 ms |
 | Reopen Scribbit from Finder / Spotlight | Opens the working surface without requiring a menu-bar icon |
 | Choose Note File… / Cmd-O | Saves the current note first, then selects another file |
-| Done / Cmd-Return / Escape / Cmd-W | Saves dirty content, then hides |
+| Cmd-Return / Escape / Cmd-W | Saves dirty content, then hides |
 | Click outside / switch apps | Saves and hides, unless a dialog or save is already in progress |
 | Normal Quit / system termination request | Attempts save; refuses termination if saving fails |
 | System sleep notification | Best-effort save; OS may suspend before it completes |
 | Cmd-S | Saves without hiding |
+| Settings → Keyboard Shortcuts | Lists every app shortcut by group; the app has no visible menu bar |
 | Tab / Shift-Tab | Rich mode uses Milkdown's contextual list indentation/outdenting. Source mode inserts a literal tab or removes one leading tab/up to four leading spaces from current/selected lines, with native undo/redo |
 | Cmd-Z, Cmd-Shift-Z, clipboard shortcuts | Undo, redo, cut/copy/paste in the active editor; Rich mode copies formatted HTML plus readable plain text and accepts supported rich formatting on paste. Source mode copies literal Markdown |
 | Cmd-F | Native find bar in Source mode; Find sheet in Rich mode |
@@ -95,6 +96,7 @@ target, not the symlink itself. Create does not truncate an existing file.
 | Bottom chevron | Expand/collapse file information/full path, pin/editor mode, and settings gear; collapsed on each open |
 | Settings → Animation speed | Persisted 0.5×–2× playback rate in 0.25× steps; 1× keeps the reference motion profile |
 | Settings → Hover to open | Persisted 0–1000 ms entry delay in 50 ms steps; default 100 ms |
+| Settings → Note height | Persisted 280–860 pt open content height in 20 pt steps; default 460 pt, capped to the screen, applied live |
 | Expanded section → Editor mode | Switch between editable rich Markdown and source; conversion failure keeps the current draft |
 | Settings → Launch at Login | Enables/disables macOS Service Management registration |
 
@@ -126,7 +128,7 @@ names, On/Off state, and help text remain available.
 Long paths use two lines/middle truncation and expose the complete path as help
 and accessible text. The collapsed footer keeps the frog/Scribbit mark and
 centered chevron visible. File actions,
-login, animation speed, hover delay, About, and Quit live in the native transient popup.
+login, note height, animation speed, hover delay, About, and Quit live in the native transient popup.
 Opening it inhibits automatic note dismissal while interacting with settings.
 Escape first dismisses settings, then a second Escape saves and closes the note.
 About contains the app icon, name, version, Close, and the deliberately tucked-away
@@ -135,7 +137,7 @@ sheet stays above the notch surface and below its camera-safe top boundary,
 rather than using an unparented app-modal window behind it.
 Save errors and recovery actions are never hidden by that disclosure. After explicitly closing over the notch, leave
 the trigger region before reentering to reopen. The pinned surface also ignores
-outside clicks/app deactivation, but Escape, the settings Done action and normal quit still save/close.
+outside clicks/app deactivation, but Escape, Cmd-Return, Cmd-W and normal quit still save/close.
 
 ## Animation and resting wing
 
@@ -230,9 +232,9 @@ backups for valuable notes. See [editor behavior and limits](Docs/MILKDOWN-EDITO
 ### Image evaluation candidate
 
 The separate, explicitly marked Image Candidate implements local images in
-Markdown: Choose Image or paste one PNG/JPEG/TIFF, authorize the note's parent
+Markdown: Choose Image (⇧⌘I) or paste one PNG/JPEG/TIFF, authorize the note's parent
 folder, and store immutable PNGs in a sibling `.assets` folder. Untitled notes
-must be saved first, then insertion repeated. Image descriptions edit alt text;
+must be saved first, then insertion repeated. Image descriptions (⌥⌘I) edit alt text;
 titles stay independent. Missing images retain their references/placeholders and
 do not prevent ordinary text saves. Save a Copy carries verified referenced
 assets and requires a new destination filename for image-bearing notes. Undo,
@@ -267,7 +269,7 @@ as proof of lightweight whole-app performance.
 The app has no analytics, telemetry, cloud service, or automatic uploads.
 Development outputs and test fixtures stay inside the project directory.
 At runtime the installed app stores **only a file-location
-bookmark, login-offer flag, animation speed, and hover delay** in macOS UserDefaults
+bookmark, login-offer flag, animation speed, hover delay and note height** in macOS UserDefaults
 under `com.stephenhe.Scribbit`; note contents live in the selected file and RAM,
 plus any explicit Save a Copy destination. macOS also owns login registration.
 No Accessibility, Input Monitoring, or Screen Recording permission is requested:
