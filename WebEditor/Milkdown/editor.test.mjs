@@ -50,7 +50,13 @@ async function setup(source = "Hello\n", options = {}) {
     height: 0,
   });
   win.HTMLElement.prototype.scrollIntoView = () => {};
-  win.scrollTo = () => {};
+  // JSDOM has no layout. Record each page scroll with how many bridge
+  // messages preceded it, and reflect it in scrollY as a browser would.
+  win.scrollPositions = [];
+  win.scrollTo = (_x, y) => {
+    win.scrollPositions.push({ y, messages: messages.length });
+    Object.defineProperty(win, "scrollY", { value: y, configurable: true });
+  };
   win.webkit = {
     messageHandlers: { richEditor: { postMessage: (v) => messages.push(v) } },
   };
@@ -2425,5 +2431,291 @@ test('bold or link across an image stays saveable and round-trips its marks', as
       assert.deepEqual({...image.attrs},{src:imageSource,alt:'alt',title:'title'});
       assert.equal(image.marks[0]?.type.name,mark,saved.source);
     } finally {f.close();}
+  }
+});
+
+const longSource = Array.from({ length: 40 }, (_, i) => `Paragraph ${i} of a long note\n`).join("\n");
+// Bridge values come from the page's realm; compare their plain data.
+const plain = (value) => JSON.parse(JSON.stringify(value));
+function reload(f, generation, source, position) {
+  f.win.scribbit.load({ generation, source, readOnly: false, ...(position === undefined ? {} : { position }) });
+  const index = f.messages.findLastIndex((m) => m.type === "loaded");
+  return { index, loaded: f.messages[index] };
+}
+test("snapshots report the exact ProseMirror selection and the page offset", async () => {
+  const f = await setup("First paragraph\n\nSecond paragraph\n");
+  try {
+    const v = f.api.view(),
+      TextSelection = v.state.selection.constructor;
+    // A backwards range keeps its direction: anchor after head.
+    v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, 9, 3)));
+    f.win.scrollTo(0, 417.5);
+    let snapshot = flush(f, "range");
+    assert.equal(snapshot.type, "snapshot", JSON.stringify(snapshot));
+    assert.deepEqual(plain(snapshot.selection), { type: "text", anchor: 9, head: 3 });
+    assert.equal(snapshot.scroll, 417.5);
+    // Selection and scrolling are not edits: the clean document is still reused.
+    assert.equal("source" in snapshot, false);
+    f.win.scribbit.unlock();
+    v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, 20)));
+    snapshot = flush(f, "caret");
+    assert.deepEqual(plain(snapshot.selection), { type: "text", anchor: 20, head: 20 });
+    f.win.scribbit.unlock();
+    // Structural selections are reported too, not silently dropped.
+    v.dispatch(v.state.tr.setSelection(f.api.NodeSelection.create(v.state.doc, 0)));
+    snapshot = flush(f, "node");
+    assert.deepEqual(plain(snapshot.selection), { type: "node", anchor: 0 });
+    // An inspection-only settlement carries no position.
+    f.win.scribbit.unlock();
+    const inspection = flush(f, "inspect", true);
+    assert.equal("selection" in inspection, false);
+    assert.equal("scroll" in inspection, false);
+  } finally {
+    f.close();
+  }
+});
+test("a captured position is restored inside load, before native hears the document is ready", async () => {
+  const f = await setup(longSource);
+  try {
+    const v = f.api.view(),
+      TextSelection = v.state.selection.constructor;
+    v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, 143, 122)));
+    f.win.scrollTo(0, 900);
+    const closed = flush(f, "close");
+    assert.equal(closed.type, "snapshot", JSON.stringify(closed));
+    f.win.scribbit.clear("generation-1");
+    assert.equal(f.api.view().state.doc.textContent, "");
+    // A hidden page runs no frame callbacks: restoration must not need one.
+    f.win.requestAnimationFrame = () => 0;
+    f.win.scrollPositions.length = 0;
+    const { index, loaded } = reload(f, "generation-2", longSource, {
+      selection: closed.selection,
+      scroll: closed.scroll,
+    });
+    assert.equal(loaded.accepted, true, JSON.stringify(loaded));
+    assert.deepEqual(plain(f.api.view().state.selection.toJSON()), plain(closed.selection));
+    assert.deepEqual(f.win.scrollPositions.map((entry) => entry.y), [900]);
+    assert.ok(f.win.scrollPositions[0].messages <= index, "scrolled only after reporting loaded");
+    assert.equal(f.win.scrollY, 900);
+    // Restoring a place is not an edit, and focusing afterwards keeps it.
+    f.win.scribbit.focus();
+    assert.deepEqual(plain(f.api.view().state.selection.toJSON()), plain(closed.selection));
+    assert.equal(f.messages.slice(index).some((m) => m.type === "changed"), false);
+    f.win.scribbit.flush("reopened", false, { generation: "generation-2", document: loaded.document });
+    const reopened = f.messages.findLast((m) => ["snapshot", "flushError"].includes(m.type));
+    assert.equal(reopened.type, "snapshot", JSON.stringify(reopened));
+    assert.equal("source" in reopened, false);
+    assert.equal(reopened.revision, 0);
+    assert.deepEqual(plain(reopened.selection), plain(closed.selection));
+    assert.equal(reopened.scroll, 900);
+  } finally {
+    f.close();
+  }
+});
+test("structural selections return through the same bridge", async () => {
+  const f = await setup(`before ![alt](${imageSource}) after\n`, { imagesEnabled: true });
+  try {
+    const v = f.api.view();
+    let image;
+    v.state.doc.descendants((node, pos) => {
+      if (node.type.name === "image") image = pos;
+    });
+    v.dispatch(v.state.tr.setSelection(f.api.NodeSelection.create(v.state.doc, image)));
+    const closed = flush(f, "close");
+    assert.deepEqual(plain(closed.selection), { type: "node", anchor: image });
+    f.win.scribbit.clear("generation-1");
+    f.win.scribbit.load({
+      generation: "generation-2",
+      source: `before ![alt](${imageSource}) after\n`,
+      readOnly: false,
+      imagesEnabled: true,
+      position: { selection: closed.selection, scroll: 0 },
+    });
+    assert.equal(f.messages.findLast((m) => m.type === "loaded").accepted, true);
+    assert.equal(f.api.view().state.selection.node?.type.name, "image");
+  } finally {
+    f.close();
+  }
+});
+test("a position that no longer fits is dropped or clamped and never rejects the document", async () => {
+  const f = await setup("One\n\nTwo\n");
+  try {
+    const end = 9; // inside the second paragraph, after "Two"
+    const cases = [
+      [{ selection: { type: "text", anchor: 1e9, head: 1e9 }, scroll: 50 }, end, 50],
+      [{ selection: { type: "node", anchor: 999999 }, scroll: 12.5 }, end, 12.5],
+      [{ selection: { type: "mystery", anchor: 2 }, scroll: 7 }, 2, 7],
+      [{ selection: { type: "mystery" }, scroll: 7 }, 1, 7],
+      [{ selection: "bad", scroll: "bad" }, 1, 0],
+      [{ selection: { type: "text", anchor: -4, head: 2 } }, 1, 0],
+      [{ scroll: -5 }, 1, 0],
+      [{ scroll: Infinity }, 1, 0],
+      [{ scroll: NaN }, 1, 0],
+      [{}, 1, 0],
+      [null, 1, 0],
+    ];
+    cases.forEach(([position, head, scroll], number) => {
+      f.win.scrollTo(0, 700);
+      f.win.scrollPositions.length = 0;
+      const { loaded } = reload(f, `generation-${number + 2}`, "One\n\nTwo\n", position);
+      const label = JSON.stringify(position);
+      assert.equal(loaded.accepted, true, label);
+      assert.equal(f.api.view().state.doc.textContent, "OneTwo", label);
+      assert.equal(f.api.view().state.selection.head, head, label);
+      assert.equal(f.api.view().state.selection.empty, true, label);
+      // Exactly one synchronous scroll, to a usable offset.
+      assert.deepEqual(f.win.scrollPositions.map((entry) => entry.y), [scroll], label);
+    });
+  } finally {
+    f.close();
+  }
+});
+test("a document loaded without a position starts at the top, never at the previous offset", async () => {
+  const f = await setup(longSource);
+  try {
+    f.win.scrollTo(0, 1200);
+    f.win.scrollPositions.length = 0;
+    const { loaded } = reload(f, "generation-2", "Another note\n");
+    assert.equal(loaded.accepted, true);
+    assert.deepEqual(f.win.scrollPositions.map((entry) => entry.y), [0]);
+    assert.equal(f.api.view().state.selection.head, 1);
+  } finally {
+    f.close();
+  }
+});
+test("measured image geometry outlives document replacement so a reopened note keeps its layout", async () => {
+  const source = `![alt](${imageSource})\n`,
+    options = { imagesEnabled: true, previews: { [imageSource]: imageCapability } };
+  const f = await setup(source, options);
+  try {
+    const first = f.api.view().dom.querySelector(".scribbit-image img");
+    assert.equal(first.getAttribute("width"), null);
+    Object.defineProperties(first, { complete: { value: true }, naturalWidth: { value: 1600 }, naturalHeight: { value: 800 } });
+    first.dispatchEvent(new f.win.Event("load"));
+    f.win.scribbit.clear("generation-1");
+    assert.equal(f.api.view().dom.querySelector(".scribbit-image img"), null);
+    f.win.scribbit.load({ generation: "generation-2", source, readOnly: false, ...options });
+    // Before this new element has loaded anything, it already reserves its box.
+    const reopened = f.api.view().dom.querySelector(".scribbit-image img");
+    assert.notEqual(reopened, first);
+    assert.equal(reopened.width, 1600);
+    assert.equal(reopened.height, 800);
+    // Geometry is presentation only: canonical attrs are untouched.
+    assert.deepEqual(plain(imageNodes(f)[0]), { src: imageSource, alt: "alt", title: "" });
+  } finally {
+    f.close();
+  }
+});
+// Crepe list items capture the view's selection when they mount and dispatch
+// it again in a frame callback. A hidden page holds that callback until the
+// panel is shown, so it must find nothing left to change.
+function holdFrames(f) {
+  const held = [],
+    run = () => {
+      let ran = 0;
+      while (held.length) {
+        held.shift()(0);
+        ran += 1;
+      }
+      return ran;
+    };
+  // Each request records the selection the view held when it was made. The
+  // list items make theirs while mounting, so this is what they captured.
+  run.seen = [];
+  f.win.requestAnimationFrame = (callback) => {
+    // Requests made before the document arrives still see the cleared page.
+    const state = f.api.view().state;
+    if (state.doc.content.size > 2) run.seen.push(plain(state.selection.toJSON()));
+    return held.push(callback);
+  };
+  return run;
+}
+// The first load's own list-item frame must run before frames are held, or
+// later mounts would join it instead of scheduling a new one.
+const drainFrames = (f) => new Promise((resolve) => f.win.requestAnimationFrame(resolve));
+const listSource =
+  "# Lists\n\n" +
+  Array.from({ length: 40 }, (_, i) => `- Item ${i + 1} of the list`).join("\n") +
+  "\n\n- [ ] open task\n- [x] done task\n\nA closing paragraph.\n";
+test("frames held while hidden keep a caret restored inside a list", async () => {
+  const f = await setup(listSource);
+  try {
+    await drainFrames(f);
+    const v = f.api.view(),
+      TextSelection = v.state.selection.constructor;
+    let at = -1;
+    v.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === "Item 30 of the list") at = pos + 4;
+    });
+    assert.ok(at > 0);
+    for (const [anchor, head] of [[at, at], [at + 9, at]]) {
+      const live = f.api.view();
+      live.dispatch(live.state.tr.setSelection(TextSelection.create(live.state.doc, anchor, head)));
+      const closed = flush(f, `close-${anchor}`);
+      assert.equal(closed.type, "snapshot", JSON.stringify(closed));
+      f.win.scribbit.clear("generation-list");
+      const run = holdFrames(f);
+      const { index, loaded } = reload(f, `generation-list-${anchor}`, listSource, {
+        selection: closed.selection,
+        scroll: 0,
+      });
+      assert.equal(loaded.accepted, true, JSON.stringify(loaded));
+      assert.deepEqual(plain(f.api.view().state.selection.toJSON()), plain(closed.selection));
+      assert.ok(run.seen.length > 0, "the list items scheduled their frame");
+      for (const seen of run.seen) assert.deepEqual(seen, plain(closed.selection), "mounted under the restored selection");
+      assert.ok(run() > 0);
+      assert.deepEqual(plain(f.api.view().state.selection.toJSON()), plain(closed.selection));
+      f.win.scribbit.focus();
+      assert.deepEqual(plain(f.api.view().state.selection.toJSON()), plain(closed.selection));
+      assert.equal(f.messages.slice(index).some((m) => m.type === "changed"), false);
+    }
+  } finally {
+    f.close();
+  }
+});
+test("frames held while hidden keep a caret in the closing typing area and a whole-document selection", async () => {
+  const source = "- one\n- two\n";
+  const f = await setup(source);
+  try {
+    await drainFrames(f);
+    const v = f.api.view(),
+      Selection = Object.getPrototypeOf(v.state.selection.constructor);
+    const end = Selection.atEnd(v.state.doc);
+    v.dispatch(v.state.tr.setSelection(end));
+    const closed = flush(f, "close-end");
+    assert.equal(v.state.selection.$head.parent.type.name, "paragraph");
+    assert.equal(v.state.selection.$head.depth, 1, "caret sits in the appended typing paragraph");
+    f.win.scribbit.clear("generation-end");
+    let run = holdFrames(f);
+    let { loaded } = reload(f, "generation-end-2", source, { selection: closed.selection, scroll: 0 });
+    assert.equal(loaded.accepted, true, JSON.stringify(loaded));
+    assert.deepEqual(plain(f.api.view().state.selection.toJSON()), plain(closed.selection));
+    assert.ok(run.seen.length > 0);
+    for (const seen of run.seen) assert.deepEqual(seen, plain(closed.selection), "mounted under the restored selection");
+    assert.ok(run() > 0);
+    assert.deepEqual(plain(f.api.view().state.selection.toJSON()), plain(closed.selection));
+
+    const all = { type: "all" };
+    f.win.scribbit.clear("generation-end-2");
+    run = holdFrames(f);
+    ({ loaded } = reload(f, "generation-all", source, { selection: all, scroll: 0 }));
+    assert.equal(loaded.accepted, true, JSON.stringify(loaded));
+    assert.deepEqual(plain(f.api.view().state.selection.toJSON()), all);
+    assert.ok(run.seen.length > 0);
+    for (const seen of run.seen) assert.deepEqual(seen, all, "mounted under the restored selection");
+    assert.ok(run() > 0);
+    assert.deepEqual(plain(f.api.view().state.selection.toJSON()), all);
+
+    f.win.scribbit.clear("generation-all");
+    run = holdFrames(f);
+    ({ loaded } = reload(f, "generation-all-2", source, { selection: all, scroll: 0 }));
+    const live = f.api.view();
+    // Once the user has edited, the remembered selection is never put back.
+    live.dispatch(live.state.tr.insertText("typed", 3));
+    run();
+    assert.notEqual(f.api.view().state.selection.toJSON().type, "all");
+    assert.ok(f.api.view().state.doc.textContent.startsWith("typed"));
+  } finally {
+    f.close();
   }
 });

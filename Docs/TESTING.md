@@ -54,6 +54,21 @@ external edit falls back to showing the caret. Model tests cover source
 fingerprints after saves, empty hidden buffers, exact-byte Unicode
 changes, failed reads/saves/reloads, file switches and fresh instances.
 
+After each reveal completes it also requires the panel to be key, the editor
+editable and the insertion point inside the editor's visible rectangle; after
+the menu reopen a key posted through the window inserts at the restored caret
+without moving the clip origin (the hover pass does the same during the
+animation).
+
+`EDITOR_REOPEN_SMOKE_PASS` checks when restoration and focus happen, not only
+that they happen. For a hover open and a menu open it samples the native editor
+while the presenter is still expanding: the panel is key, the editor is first
+responder and editable, and the caret and clip origin already match what was
+saved. During the hover open it posts an app-local key while the notch is still
+opening and requires the character at the restored caret before the animation
+ends. After each animation it requires that nothing moved. Against the previous
+reveal order this failed with the panel itself as first responder.
+
 Isolated shell tests invoke the production deactivation handler explicitly,
 including its pinned/unpinned gates, instead of observing ambient OS activation
 changes. Otherwise switching focus on the desktop can initiate a legitimate
@@ -184,7 +199,7 @@ These are not claimed as passed by unit tests or screenshots.
 | Hover exit / pin | Open via hover, leave, reenter within 180 ms, then pin and leave | Reentry cancels; unpinned exit saves/collapses; pin holds surface |
 | Close paths | Edit distinct marker and try Done, Escape, Cmd-W, outside click, switch app, normal Quit separately | Marker saved on every path |
 | No stale reopen | Close, edit file in another editor, reopen | External version is loaded |
-| Last edit position | Place caret/select text near end of long note; close/reopen by menu and hover; type without clicking; toggle preview | Position restored; unchanged source preserves viewport independently, changed source shows the caret; both open paths focus the editor and typing inserts/replaces at the restored position |
+| Last edit position | Place caret/select text near end of long note; close/reopen by menu and hover; type without clicking; toggle preview | Position restored; unchanged source preserves viewport independently, changed source shows the caret; both open paths focus the editor and typing inserts/replaces at the restored position, in Source and rich modes, including a key pressed while the notch is still opening; nothing jumps or scrolls after it opens |
 | Independent scroll | Leave caret near the start, scroll far down to read, close/reopen without changing the file; repeat after an external edit | Unchanged source restores the reading viewport without moving the caret; changed source shows the clamped caret instead |
 | Conflict | Edit here, change same file in another editor, Done | Editor stays open; external bytes are intact |
 | Recovery | Save a Copy to another path; cancel reload, then confirm reload | Copy preserves buffer; cancel retains; confirmation reloads |
@@ -286,8 +301,10 @@ APP_PATH="$PWD/build/Scribbit.app" Scripts/gui-smoke.sh rich "$PWD/build/smoke-r
 ```
 
 This opens one disposable panel with the packaged WKWebView and real bridge,
-not JSDOM. It does not construct the normal AppDelegate, read settings/bookmarks,
-register login, use the system clipboard or inspect user notes. Tests use a
+not JSDOM. Its final reopen check constructs an isolated AppDelegate with RAM
+settings and login changes disabled, the same isolation the native shell checks
+use. It does not read persisted settings/bookmarks, register login, use the
+system clipboard or inspect user notes. Tests use a
 uniquely named project-local file, removed on completion. The harness has a
 60-second overall deadline. The wrapper rejects process failures, missing markers
 and Swift continuation-leak diagnostics even when other pass markers appear.
@@ -299,6 +316,46 @@ termination, double Restore and restore acknowledgement timeout/retry.
 Termination callbacks are deliberately simulated while page recreation and
 restoration use real WebKit. This is not actual OS crash delivery, physical
 IME, accessibility or cross-app clipboard acceptance.
+
+`RICH_REOPEN_SMOKE_PASS` drives the real controller with rich Markdown enabled
+over a 200-paragraph disposable note. Image support follows the bundle's own
+policy, so the Image Candidate runs it with images enabled; the text-only
+fixtures need no folder grant. It reads the page through public JavaScript only: scroll offset, DOM
+selection, `document.activeElement` and `document.hasFocus()`.
+
+- The first open, which creates the web view, already has the web view as first
+  responder in the key panel when its animation begins.
+- Explicit reopen with a range selection, and hover reopen with a caret: sampled
+  while the presenter is still expanding, the scroll offset and selection equal
+  what was closed and the page has focus; nothing moves after the animation.
+- A key posted the moment the hover-open animation begins, with no click, is
+  inserted at the restored caret.
+- The RAM-only untitled draft, pasted through a synthetic event, reopens by
+  hover at its caret and scroll offset.
+- A caret far above the reading position: both are restored independently, and
+  typing then reveals the caret through ordinary editor behavior.
+- Rich to Source and back with unchanged source returns to the rich place with
+  focus; Source mode takes native focus in between.
+- A same-length external edit drops the stale viewport and starts focused at the
+  document start; another file inherits nothing.
+- A structured note (heading, 200 list items, a code block, task items) with the
+  caret inside a list item, reopened by hover and by menu. After the reveal has
+  finished and the page has rendered two frames on screen, `activeElement` is
+  the editor, the DOM selection equals the closed one, its caret rectangle is
+  inside the viewport, and the web view is first responder in the key panel.
+  A key posted through `NSApp` to the panel then inserts at that caret, the
+  caret advances by one, and `scrollY` is unchanged. Paragraph-only fixtures
+  cannot see this: list items are what re-dispatch a mount-time selection on
+  the first visible frame.
+- A `.txt` note in the rich shell uses the native editor under the same
+  before-animation contract.
+
+WebKit is told that its window became key by an asynchronous message, so the
+page-focus sample may take one extra read; it must still succeed while the
+presenter is expanding. Against the previous implementation the same check
+reported scroll offset 0, an empty selection and no keyboard focus during the
+animation. The synthetic key is app-local; this is not physical keyboard, IME
+or physical-notch acceptance, and it does not measure what is on screen.
 
 Malformed app-owned smoke/benchmark CLI arguments exit 64 before constructing
 NSApplication; they never launch the normal app. Explicit harness arguments also

@@ -114,11 +114,27 @@ final class NoteModel: ObservableObject {
     @Published var resetInProgress = false
     @Published private(set) var isOpen = false
     @Published private(set) var selectionRevision = 0
-    // Only the current file's position, in RAM. Clearing hidden text must not
-    // clear this, and caret movement must not invalidate the SwiftUI hierarchy.
+    // The user's place in the current note, for both editors, in RAM only.
+    // It belongs to the note's identity: releasing hidden text keeps it, while a
+    // file switch, discarded draft or reset forgets it. Remembering a place must
+    // not invalidate the SwiftUI hierarchy.
+    //
+    // The native caret is clamped onto whatever source is read next. The two
+    // viewports are exact measurements, so they survive only identical bytes:
+    // the native origin through `closedSourceFingerprint`, the rich position
+    // through the fingerprint it carries.
     private(set) var editorSelection = NSRange(location: 0, length: 0)
     private(set) var editorScrollOrigin: CGPoint?
+    private(set) var richPosition: RichEditorPosition?
     private var closedSourceFingerprint: Data?
+    private func forgetViewports() {
+        editorScrollOrigin = nil
+        richPosition = nil
+    }
+    private func forgetPlace() {
+        editorSelection = NSRange(location: 0, length: 0)
+        forgetViewports()
+    }
     private(set) var url: URL?
     private var baselineText = ""
     private let worker: SessionWorker
@@ -128,10 +144,7 @@ final class NoteModel: ObservableObject {
     /// Untitled text stays RAM-only across hover dismissal; no file worker session exists.
     func openUntitled() {
         guard !isBusy, !isOpen else { return }
-        if !isUntitled {
-            editorSelection = NSRange(location: 0, length: 0)
-            editorScrollOrigin = nil
-        }
+        if !isUntitled { forgetPlace() }
         isUntitled = true
         url = nil
         filename = "Untitled note"
@@ -146,8 +159,7 @@ final class NoteModel: ObservableObject {
         pendingEditorChanges = false
         invalidateEditor?()
         baselineText = ""
-        editorSelection = NSRange(location: 0, length: 0)
-        editorScrollOrigin = nil
+        forgetPlace()
         selectionRevision &+= 1
     }
     /// Never overwrite an existing destination on behalf of an untitled draft.
@@ -192,11 +204,9 @@ final class NoteModel: ObservableObject {
                 try session.open(url)
                 return (text: session.text, fingerprint: sourceFingerprint(session.text))
             }
-            if self.url != url || closedSourceFingerprint != loaded.fingerprint {
-                editorScrollOrigin = nil
-            }
-            editorSelection = TextSelection.clamped(
-                self.url == url ? editorSelection : NSRange(location: 0, length: 0), in: loaded.text)
+            if self.url != url { forgetPlace() }
+            else if closedSourceFingerprint != loaded.fingerprint { forgetViewports() }
+            editorSelection = TextSelection.clamped(editorSelection, in: loaded.text)
             selectionRevision &+= 1
             self.url = url
             text = loaded.text
@@ -223,8 +233,7 @@ final class NoteModel: ObservableObject {
             text = ""
             baselineText = ""
             closedSourceFingerprint = nil
-            editorSelection = NSRange(location: 0, length: 0)
-            editorScrollOrigin = nil
+            forgetPlace()
             pendingEditorChanges = false
             invalidateEditor?()
             selectionRevision &+= 1
@@ -245,6 +254,12 @@ final class NoteModel: ObservableObject {
     func rememberEditorScrollOrigin(_ origin: CGPoint) {
         guard isOpen, !isBusy, origin.x.isFinite, origin.y.isFinite else { return }
         editorScrollOrigin = origin
+    }
+    /// Arrives with the rich snapshot a settlement just accepted, so it is
+    /// taken under that settlement's busy gate rather than refused by it.
+    func rememberRichPosition(_ position: RichEditorPosition) {
+        guard isOpen else { return }
+        richPosition = position
     }
     func close(keepPresentation: Bool = false) async -> Bool {
         guard !isBusy else { return false }
@@ -310,7 +325,7 @@ final class NoteModel: ObservableObject {
                 try session.reloadDiscardingEdits()
                 return (text: session.text, unchanged: current.utf8.elementsEqual(session.text.utf8))
             }
-            if !loaded.unchanged { editorScrollOrigin = nil }
+            if !loaded.unchanged { forgetViewports() }
             text = loaded.text
             pendingEditorChanges = false
             invalidateEditor?()

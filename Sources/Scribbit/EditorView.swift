@@ -139,19 +139,28 @@ private struct RichNoteContent: View {
     var discardRichDraft: () -> Void
     var body: some View {
         VStack(spacing: 4) {
+            // Once created, the web view never leaves the hierarchy: a closed or
+            // Source-mode note only covers it. Reopening therefore imports into
+            // a view that already has its window and final size, so the restored
+            // scroll offset is exact before the panel is shown.
+            ZStack {
+                if editor.web != nil {
+                    RichMarkdownView(editor: editor, readOnly: !model.isOpen || model.resetInProgress)
+                        .opacity(editor.active ? 1 : 0)
+                        .allowsHitTesting(editor.active)
+                        .accessibilityHidden(!editor.active)
+                }
+                if !editor.active { SourceNoteContent(model: model, allowsPreview: false) }
+            }
             if editor.active {
-                RichMarkdownView(editor: editor, readOnly: !model.isOpen || model.resetInProgress)
                 if editor.needsRecovery || model.error != nil {
                     HStack {
                         if editor.needsRecovery { Button("Restore Rich Draft") { editor.restore() } }
                         Button("Discard Rich Draft…", action: discardRichDraft)
                     }.padding(.horizontal, 12)
                 }
-            } else {
-                SourceNoteContent(model: model, allowsPreview: false)
-                if let reason = editor.fallbackReason {
-                    Text(reason).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)
-                }
+            } else if let reason = editor.fallbackReason {
+                Text(reason).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12)
             }
         }
     }

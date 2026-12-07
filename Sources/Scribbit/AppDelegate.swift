@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             let currentModel = model
             richEditor.changed = { [weak currentModel] dirty in currentModel?.editorDidChange(dirty) }
             richEditor.failed = { [weak currentModel] error in currentModel?.error = error }
+            richEditor.positionCaptured = { [weak currentModel] position in currentModel?.rememberRichPosition(position) }
             richEditor.imageFolderGrant = { [weak self] note,prompt,renew in
                 try await self?.authorizeImageFolder(note:note,prompt:prompt,renew:renew)
             }
@@ -391,7 +392,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             await revealPanel(on: screen, fromHover: fromHover)
             return
         }
-        if let richEditor { await model.prepareEditor { await richEditor.prepare(source: model.text, url: url) } }
+        if let richEditor { await prepareRichEditor(richEditor, url: url) }
         // Observation outlives panel visibility. Replace the previous scope only
         // after successfully opening the new selection; quit balances the last.
         accessedURL?.stopAccessingSecurityScopedResource()
@@ -412,32 +413,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             }
         }
         if !model.isOpen { model.openUntitled() }
-        if let richEditor, model.isUntitled, !richEditor.active {
-            await model.prepareEditor { await richEditor.prepare(source: model.text, url: nil) }
-        }
+        if let richEditor, model.isUntitled, !richEditor.active { await prepareRichEditor(richEditor, url: nil) }
         if let destination { presenter.configure(geometry(destination)) }
         indicators.forEach { $0.orderOut(nil) }
         openedByHover = fromHover
         pointerInsideSurface = true
-        // A completed hover is an editing intent: focus without a click that
-        // would otherwise move the just-restored insertion point.
-        await presenter.reveal(takeFocus: true)
+        // The note is restored while the panel is still hidden. Lay it out and
+        // hand its editor the keyboard before the notch starts to open: a
+        // completed hover or menu open is an editing intent, so typing must not
+        // wait for the animation, and nothing may move once content is visible.
         panel.contentView?.layoutSubtreeIfNeeded()
+        focusEditor(in: panel.contentView)
+        await presenter.reveal(takeFocus: true)
+        // Idempotent: an editor that already holds the keyboard is left alone.
         if !closing { focusEditor(in: panel.contentView) }
         trackOpenPointer()
+    }
+    /// Every rich import receives the note's remembered place. The editor applies
+    /// it inside the import and only if it describes exactly these bytes.
+    private func prepareRichEditor(_ richEditor: RichMarkdownEditor, url: URL?) async {
+        await model.prepareEditor { await richEditor.prepare(source: model.text, url: url, position: model.richPosition) }
     }
     private func focusEditor(in view: NSView?) {
         // A delayed reveal/layout completion must not take focus from native
         // auxiliary UI. Both native and web editors use this same boundary.
         guard !presentingDialog, !settingsPresented, panel.attachedSheet == nil else { return }
         if let richEditor, richEditor.active {
-            if let web = richEditor.web { panel.makeFirstResponder(web) }
+            if let web = richEditor.web, !EditorHistoryRouting.ownsFocus(editor: web, responder: panel.firstResponder) {
+                panel.makeFirstResponder(web)
+            }
             richEditor.focus()
             return
         }
         guard let view else { return }
         if let web = richEditor?.web, view === web { return }
         if let text = view as? NoteTextView {
+            // Already focused: nothing to restore, and nothing may move.
+            if panel.firstResponder === text { return }
             let origin = text.enclosingScrollView?.contentView.bounds.origin
             panel.makeFirstResponder(text)
             if model.editorScrollOrigin != nil, let origin {
@@ -589,7 +601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             catch { model.error = "Saved, but the location could not be remembered: \(error.localizedDescription)" }
             if let richEditor {
                 if selected.pathExtension.lowercased() == "md" { richEditor.adoptIdentity(selected) }
-                else { await model.prepareEditor { await richEditor.prepare(source: model.text, url: selected) } }
+                else { await prepareRichEditor(richEditor, url: selected) }
             }
             if !panel.isVisible { await revealPanel(fromHover: false) }
         } else if scoped { selected.stopAccessingSecurityScopedResource() }
@@ -709,7 +721,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if response == .alertSecondButtonReturn {
             commitComposition(in: panel.contentView)
             await model.reload()
-            if model.error == nil, let richEditor { await model.prepareEditor { await richEditor.prepare(source: model.text, url: model.url) } }
+            if model.error == nil, let richEditor { await prepareRichEditor(richEditor, url: model.url) }
         }
     }
     private func showError(_ title: String, _ detail: String) {
@@ -871,8 +883,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let toRich = !richEditor.active
         if !toRich { await richEditor.cancelPendingImageImport() }
         if toRich { commitComposition(in: panel.contentView) }
+        let position = model.richPosition
         let switched = await model.changeEditorMode(toRich: toRich, importRich: { source, url in
-            await richEditor.prepare(source: source, url: url)
+            await richEditor.prepare(source: source, url: url, position: position)
             return richEditor.active
         }, activateSource: { richEditor.deactivateToSource() })
         guard switched else { return }
@@ -895,7 +908,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             presentingDialog = false
             if response == .alertSecondButtonReturn {
                 model.discardRichDraftForSource()
-                richEditor?.deactivateToSource(discardingDraft: true)
+                richEditor?.deactivateToSource()
                 await Task.yield()
                 guard model.isOpen, !model.isBusy, !closing, panel.isVisible, richEditor?.active != true else { return }
                 panel.contentView?.layoutSubtreeIfNeeded()
@@ -1003,7 +1016,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         pointerInsideSurface = true
         refreshPopupState()
         refreshIndicators()
-        if let richEditor { await model.prepareEditor { await richEditor.prepare(source: model.text, url: nil) } }
+        if let richEditor { await prepareRichEditor(richEditor, url: nil) }
         // Let SwiftUI recreate the editor if reset was requested from preview.
         await Task.yield()
         panel.contentView?.layoutSubtreeIfNeeded()
@@ -1290,6 +1303,7 @@ extension AppDelegate {
         testPointer = nil
         try await runSelectionChecks(file: file, display: display)
         try await runViewportChecks(file: file, display: display)
+        try await runReopenTimingChecks(file: file, display: display)
         try await runHoverSettingsChecks(display: display)
         print("HOVER_SMOKE_PASS: dwell, exit, reentry cancellation, pin, save-on-exit, conflict retention, close-during-open")
         print("SHELL_SMOKE_PASS: bookmark, open, close-save, disk refresh, conflict retention, indicator lifecycle")
@@ -1427,6 +1441,83 @@ extension AppDelegate {
         _ = await closeNote()
         print("EDITOR_VIEWPORT_SMOKE_PASS: independent offscreen caret, preview, menu/hover focus, exact unchanged viewport, natural typing reveal, same-length external edit fallback")
     }
+    /// Restoration and focus belong to the start of the opening animation, not
+    /// its end: sample the native editor while the notch is still expanding.
+    private func runReopenTimingChecks(file: URL, display: NSScreen) async throws {
+        func check(_ value: Bool, _ message: @autoclosure () throws -> String) throws {
+            if !value { throw NSError(domain: "ReopenSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: try message()]) }
+        }
+        func editor() throws -> EditorProbe {
+            guard let found = panel.contentView.flatMap({ EditorProbe.find(in: $0) }) else {
+                throw CocoaError(.featureUnsupported)
+            }
+            return found
+        }
+        func originY() throws -> CGFloat { try editor().enclosingScrollView!.contentView.bounds.origin.y }
+        /// The insertion point is inside the visible part of the editor.
+        func caretOnScreen() throws -> Bool {
+            let view = try editor().view
+            let screen = view.firstRect(forCharacterRange: view.selectedRange(), actualRange: nil)
+            guard let window = view.window else { return false }
+            let local = view.convert(window.convertFromScreen(screen), from: nil)
+            return view.visibleRect.insetBy(dx: -1, dy: -1).contains(CGPoint(x: local.midX, y: local.midY))
+        }
+        let source = (0..<180).map { "Opening line \($0) 🐸\n" }.joined()
+        try Data(source.utf8).write(to: file, options: .atomic)
+        await openFile(file)
+        let caret = NSRange(location: (source as NSString).range(of: "Opening line 141").location, length: 0)
+        try editor().setSelectedRange(caret)
+        try editor().view.scrollRangeToVisible((source as NSString).range(of: "Opening line 150"))
+        let saved = try originY()
+        try check(saved > 500, "Reopen fixture did not scroll")
+        _ = await closeNote()
+        let trigger = geometry(display).trigger
+        for hover in [true, false] {
+            let name = hover ? "Hover" : "Explicit"
+            testPointer = hover ? CGPoint(x: trigger.midX, y: trigger.midY) : nil
+            let opening = Task { hover ? await self.openFile(file, on: display, fromHover: true) : await self.openNote() }
+            try await waitForSmoke { self.presenter.phase == .expanding }
+            let early = try editor()
+            try check(panel.isKeyWindow && panel.firstResponder === early.view && early.isEditable,
+                      "\(name) reopen did not focus the editor when its animation began: key=\(panel.isKeyWindow), responder=\(String(describing: panel.firstResponder))")
+            try check(early.selectedRange() == caret && abs(try originY() - saved) < 1,
+                      "\(name) reopen was not restored before its animation: selection=\(early.selectedRange()), y=\(try originY()), expected=\(caret), \(saved)")
+            if hover {
+                // A key typed while the notch is still opening lands at the caret.
+                try postSmokeKey("x", keyCode: 7)
+                let typed = (source as NSString).replacingCharacters(in: caret, with: "x")
+                try await waitForSmoke { self.model.text == typed }
+                try check(presenter.phase == .expanding, "Typing probe outlived the opening animation; rerun")
+            }
+            await opening.value
+            testPointer = nil
+            let expected = hover ? NSRange(location: caret.location + 1, length: 0) : caret
+            try check(try editor().selectedRange() == expected && abs(try originY() - saved) < 1 &&
+                      panel.firstResponder === (try editor()).view,
+                      "\(name) reopen moved after its animation: selection=\(try editor().selectedRange()), y=\(try originY())")
+            try check(panel.isKeyWindow && (try editor()).isEditable && (try caretOnScreen()),
+                      "\(name) reopen left no usable caret on screen: key=\(panel.isKeyWindow), selection=\(try editor().selectedRange())")
+            if !hover {
+                // After the reveal has finished, a key sent through the window
+                // still lands at the restored caret and nothing scrolls.
+                try postSmokeKey("x", keyCode: 7)
+                let typed = (source as NSString).replacingCharacters(in: caret, with: "x")
+                try await waitForSmoke { self.model.text == typed }
+                try check(try editor().selectedRange() == NSRange(location: caret.location + 1, length: 0) &&
+                          abs(try originY() - saved) < 1,
+                          "Typing after an explicit reopen moved the caret or viewport: selection=\(try editor().selectedRange()), y=\(try originY())")
+            }
+            do {
+                // Undo the probe key so the explicit pass reopens identical bytes.
+                try editor().undoManager?.undo()
+                try await waitForSmoke { self.model.text == source }
+                try editor().setSelectedRange(caret)
+                try check(abs(try originY() - saved) < 1, "Undo moved the reopen fixture viewport")
+            }
+            _ = await closeNote()
+        }
+        print("EDITOR_REOPEN_SMOKE_PASS: hover and explicit reopen restore caret and viewport and hold keyboard focus when the opening animation begins; routed typing during and after the animation lands at an on-screen caret; no movement after it")
+    }
     private func postSmokeKey(_ characters: String, keyCode: UInt16) throws {
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
@@ -1444,6 +1535,299 @@ extension AppDelegate {
             }
             try await Task.sleep(nanoseconds: 5_000_000)
         }
+    }
+    /// Real controller + real WebKit: close/reopen must look like nothing closed.
+    /// Disposable fixtures, RAM settings and app-local key events only; no click,
+    /// makeFirstResponder or direct text insertion is used to obtain focus.
+    func runIsolatedRichReopenChecks(directory: URL) async throws {
+        precondition(isolated)
+        guard let richEditor else { throw CocoaError(.featureUnsupported) }
+        applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        defer {
+            settingsPopover.performClose(nil)
+            panel.orderOut(nil)
+            indicators.forEach { $0.orderOut(nil) }
+            applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        }
+        func check(_ value: Bool, _ message: @autoclosure () -> String) throws {
+            if !value { throw NSError(domain: "RichReopenSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: message()]) }
+        }
+        struct Probe: CustomStringConvertible {
+            var scroll = 0.0, focused = false, anchor = "", anchorOffset = -1, head = "", headOffset = -1
+            var focus = "", caretOnScreen = false
+            var description: String {
+                "scroll=\(scroll) focused=\(focused)[\(focus)] caretOnScreen=\(caretOnScreen) anchor=\(anchor.prefix(14)):\(anchorOffset) head=\(head.prefix(14)):\(headOffset)"
+            }
+            func sameSelection(_ other: Probe) -> Bool {
+                anchor == other.anchor && anchorOffset == other.anchorOffset && head == other.head && headOffset == other.headOffset
+            }
+        }
+        func js(_ script: String, _ arguments: [String: Any] = [:]) async throws -> Any? {
+            try await withCheckedThrowingContinuation { continuation in
+                richEditor.web.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page) {
+                    continuation.resume(with: $0.map { Optional($0) })
+                }
+            }
+        }
+        func probe() async throws -> Probe {
+            guard let value = try await js("""
+                const root = document.querySelector(".ProseMirror"), s = getSelection();
+                const box = s.rangeCount ? s.getRangeAt(0).getBoundingClientRect() : null;
+                return {scroll: window.scrollY,
+                  caretOnScreen: !!box && root.contains(s.anchorNode) && box.height > 0 &&
+                    box.bottom > 0 && box.top < window.innerHeight,
+                  focused: document.activeElement === root && document.hasFocus() && root.isContentEditable,
+                  focus: [document.activeElement === root, document.hasFocus(), root.isContentEditable, document.visibilityState].join(),
+                  anchor: s.anchorNode?.textContent ?? "", anchorOffset: s.anchorOffset,
+                  head: s.focusNode?.textContent ?? "", headOffset: s.focusOffset};
+                """) as? [String: Any] else { throw CocoaError(.featureUnsupported) }
+            return Probe(scroll: value["scroll"] as? Double ?? -1, focused: value["focused"] as? Bool == true,
+                         anchor: value["anchor"] as? String ?? "", anchorOffset: value["anchorOffset"] as? Int ?? -1,
+                         head: value["head"] as? String ?? "", headOffset: value["headOffset"] as? Int ?? -1,
+                         focus: value["focus"] as? String ?? "", caretOnScreen: value["caretOnScreen"] as? Bool == true)
+        }
+        /// Samples only after the reveal has finished and WebKit has rendered
+        /// two frames on screen, so anything a hidden page deferred to its
+        /// first visible frame has already run.
+        func afterReveal() async throws -> Probe {
+            try await waitForSmoke { self.presenter.phase == .expanded }
+            _ = try await js("await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));")
+            return try await probe()
+        }
+        /// Selects [from, to) in one paragraph through the DOM, as a pointer
+        /// would, then scrolls a possibly different paragraph near the top.
+        func place(paragraph: Int, from: Int, to: Int, reading: Int) async throws -> Probe {
+            _ = try await js("""
+                const root = document.querySelector(".ProseMirror");
+                const find = n => [...root.querySelectorAll("p")].find(p => p.textContent.includes(" " + n + " 🐸"));
+                const text = find(paragraph).firstChild, range = document.createRange();
+                range.setStart(text, from); range.setEnd(text, to);
+                const s = getSelection(); s.removeAllRanges(); s.addRange(range);
+                await new Promise(resolve => setTimeout(resolve, 80));
+                window.scrollTo(0, Math.round(find(reading).getBoundingClientRect().top + window.scrollY - 40));
+                await new Promise(resolve => setTimeout(resolve, 80));
+                """, ["paragraph": paragraph, "from": from, "to": to, "reading": reading])
+            return try await probe()
+        }
+        var ownsKeyboard: Bool {
+            panel.isKeyWindow && EditorHistoryRouting.ownsFocus(editor: richEditor.web, responder: panel.firstResponder)
+        }
+        guard let display = NSScreen.main else { throw CocoaError(.featureUnsupported) }
+        let trigger = geometry(display).trigger
+        /// Starts a reopen and samples the editor while the notch is still
+        /// expanding. `typing` is posted in that same window, before any wait.
+        func reopen(_ file: URL?, hover: Bool, typing: String? = nil) async throws -> Probe {
+            testPointer = hover ? CGPoint(x: trigger.midX, y: trigger.midY) : nil
+            let opening = Task {
+                if hover, let file { await self.openFile(file, on: display, fromHover: true) }
+                else { await self.openNote(on: hover ? display : nil, fromHover: hover) }
+            }
+            try await waitForSmoke { self.presenter.phase == .expanding }
+            let keyboard = ownsKeyboard
+            if let typing { try postSmokeKey(typing, keyCode: 7) }
+            // The native responder is already in place. WebKit learns that its
+            // window became key through its own asynchronous message, so allow
+            // the page that one hop, but only while the notch is still opening.
+            var during = try await probe()
+            while !during.focused, presenter.phase == .expanding { during = try await probe() }
+            let stillExpanding = presenter.phase == .expanding
+            await opening.value
+            testPointer = nil
+            try check(richEditor.active, "Reopen left rich mode: \(richEditor.fallbackReason ?? "unknown")")
+            try check(keyboard && during.focused,
+                      "\(hover ? "Hover" : "Explicit") reopen did not hold keyboard focus when its animation began: responder=\(keyboard), \(during)")
+            try check(stillExpanding, "Reopen probe outlived the opening animation; rerun")
+            return during
+        }
+        func paragraphText(_ number: Int) async throws -> String {
+            try await js("""
+                return [...document.querySelectorAll(".ProseMirror p")]
+                  .find(p => p.textContent.includes(" " + n + " 🐸"))?.textContent ?? "";
+                """, ["n": number]) as? String ?? ""
+        }
+        func waitForText(_ number: Int, _ expected: String, _ message: String) async throws {
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            while true {
+                let actual = try await paragraphText(number)
+                if actual == expected { return }
+                if ProcessInfo.processInfo.systemUptime >= deadline {
+                    let state = try await probe()
+                    try check(false, "\(message): \(actual), \(state)")
+                }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+        func line(_ number: Int) -> String { "Paragraph \(number) 🐸 a line of disposable note text" }
+        let file = directory.appendingPathComponent("rich-reopen.md")
+        let source = (0..<200).map { line($0) + "\n" }.joined(separator: "\n")
+        try Data(source.utf8).write(to: file, options: .atomic)
+        // The isolated rich shell reveals its untitled notepad at launch. Even
+        // this first open, which creates the web view, focuses before animating.
+        try await waitForSmoke { self.presenter.phase == .expanding }
+        try check(ownsKeyboard, "First open did not focus the new web editor when its animation began: \(String(describing: panel.firstResponder))")
+        try await waitForSmoke { self.presenter.phase == .expanded && self.model.isOpen && !self.model.isBusy }
+
+        // 0. The RAM-only untitled draft reopens in place too, by hover.
+        _ = try await js("""
+            const root = document.querySelector(".ProseMirror");
+            const event = new Event("paste", {bubbles: true, cancelable: true});
+            Object.defineProperty(event, "clipboardData", {value: {
+              files: [], getData: kind => kind === "text/plain" ? text : ""
+            }});
+            root.dispatchEvent(event);
+            """, ["text": (0..<120).map(line).joined(separator: "\n")])
+        try await waitForSmoke { self.model.pendingEditorChanges }
+        let draft = try await place(paragraph: 100, from: 3, to: 3, reading: 98)
+        try check(draft.scroll > 1_000 && draft.focused, "Untitled fixture was not established: \(draft)")
+        try check(await closeNote(), "Untitled draft did not close: \(model.error ?? "unknown")")
+        var during = try await reopen(nil, hover: true)
+        try check(model.isUntitled && abs(during.scroll - draft.scroll) < 1 && during.sameSelection(draft),
+                  "Untitled draft was not restored before its animation: \(during), expected \(draft)")
+        try check(await closeNote(), "Untitled draft did not close: \(model.error ?? "unknown")")
+        model.discardUntitled()
+        await openFile(file)
+        try check(richEditor.active && panel.isVisible, "Rich fixture did not open: \(richEditor.fallbackReason ?? "unknown")")
+
+        // 1. A range selection deep in the note, explicit reopen.
+        let selected = try await place(paragraph: 150, from: 4, to: 9, reading: 148)
+        try check(selected.scroll > 1_000 && selected.anchorOffset == 4 && selected.headOffset == 9 && selected.focused,
+                  "Selection fixture was not established: \(selected)")
+        try check(await closeNote(), "Rich close failed: \(model.error ?? "unknown")")
+        during = try await reopen(file, hover: false)
+        try check(abs(during.scroll - selected.scroll) < 1 && during.sameSelection(selected),
+                  "Explicit reopen was not restored before its animation: \(during), expected \(selected)")
+        var settled = try await afterReveal()
+        try check(abs(settled.scroll - selected.scroll) < 1 && settled.sameSelection(selected) && settled.focused && ownsKeyboard &&
+                  settled.caretOnScreen,
+                  "Explicit reopen moved after its animation: \(settled), expected \(selected)")
+
+        // 2. A caret, hover reopen, and a key routed while the notch is still opening.
+        let caret = try await place(paragraph: 150, from: 9, to: 9, reading: 148)
+        try check(await closeNote(), "Rich close failed: \(model.error ?? "unknown")")
+        during = try await reopen(file, hover: true, typing: "x")
+        try check(openedByHover, "Hover reopen did not record hover state")
+        try await waitForText(150, line(150).replacingOccurrences(of: "Paragraph", with: "Paragraphx"),
+                              "Typing during the hover-open animation did not insert at the restored caret")
+        settled = try await probe()
+        try check(abs(settled.scroll - caret.scroll) < 1 && settled.anchorOffset == 10 && settled.headOffset == 10 &&
+                  settled.anchor == caret.anchor.replacingOccurrences(of: "Paragraph", with: "Paragraphx"),
+                  "Hover reopen caret or viewport drifted: \(settled), expected \(caret)")
+
+        // 3. Reading far from the caret: both are restored independently.
+        let reading = try await place(paragraph: 3, from: 2, to: 2, reading: 160)
+        try check(reading.scroll > 1_000, "Reading fixture did not scroll away from its caret: \(reading)")
+        try check(await closeNote(), "Rich close failed: \(model.error ?? "unknown")")
+        during = try await reopen(file, hover: true)
+        try check(abs(during.scroll - reading.scroll) < 1 && during.sameSelection(reading),
+                  "Viewport was not restored independently of an offscreen caret: \(during), expected \(reading)")
+        try postSmokeKey("x", keyCode: 7)
+        try await waitForText(3, line(3).replacingOccurrences(of: "Paragraph", with: "Paxragraph"),
+                              "Typing at an offscreen restored caret failed")
+        settled = try await probe()
+        try check(settled.scroll < 400, "Typing did not naturally reveal the offscreen caret: \(settled)")
+
+        // 4. Source and back: the rich place returns for unchanged source, with focus.
+        let toggled = try await place(paragraph: 120, from: 5, to: 5, reading: 118)
+        await toggleEditorMode()
+        try check(!richEditor.active, "Rich to Source failed: \(model.error ?? "unknown")")
+        guard let sourceEditor = panel.contentView.flatMap({ EditorProbe.find(in: $0) }) else { throw CocoaError(.featureUnsupported) }
+        try check(panel.firstResponder === sourceEditor.view, "Source mode did not take keyboard focus")
+        await toggleEditorMode()
+        try check(richEditor.active, "Source to Rich failed: \(richEditor.fallbackReason ?? "unknown")")
+        try await waitForSmoke { ownsKeyboard }
+        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        repeat { settled = try await probe() } while !settled.focused && ProcessInfo.processInfo.systemUptime < deadline
+        try check(abs(settled.scroll - toggled.scroll) < 1 && settled.sameSelection(toggled) && settled.focused,
+                  "Source round trip lost the rich place: \(settled), expected \(toggled)")
+
+        // 5. A same-length external edit invalidates the place; focus still arrives.
+        _ = try await place(paragraph: 150, from: 4, to: 4, reading: 148)
+        try check(await closeNote(), "Rich close failed: \(model.error ?? "unknown")")
+        let external = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "Paragraph", with: "paragraph")
+        try Data(external.utf8).write(to: file, options: .atomic)
+        during = try await reopen(file, hover: false, typing: "x")
+        try check(during.scroll < 1, "Changed source reused a stale viewport: \(during)")
+        try await waitForText(0, "x" + line(0).replacingOccurrences(of: "Paragraph", with: "paragraph"),
+                              "Changed source did not start at a focused document-start caret")
+
+        // 6. Another file never inherits this one's place.
+        _ = try await place(paragraph: 150, from: 4, to: 4, reading: 148)
+        try check(await closeNote(), "Rich close failed: \(model.error ?? "unknown")")
+        let other = directory.appendingPathComponent("rich-reopen-other.md")
+        try Data(source.utf8).write(to: other, options: .atomic)
+        await openFile(other)
+        settled = try await probe()
+        try check(richEditor.active && settled.scroll < 1, "New file inherited another file's viewport: \(settled)")
+        try check(await closeNote(), "Rich close failed: \(model.error ?? "unknown")")
+
+        // 6b. Structured content: list items and code blocks are node views that
+        // render after import, which is what real notes are made of.
+        let structured = directory.appendingPathComponent("rich-reopen-structured.md")
+        func item(_ number: Int) -> String { "Item \(number) 🐸 a line of disposable note text" }
+        let structuredSource = "# Structured\n\n" + (0..<200).map { "- " + item($0) + "\n" }.joined()
+            + "\n```swift\nlet code = 1\n```\n\n- [ ] task 900 🐸 open\n- [x] task 901 🐸 done\n"
+        try Data(structuredSource.utf8).write(to: structured, options: .atomic)
+        await openFile(structured)
+        try check(richEditor.active, "Structured fixture did not open rich: \(richEditor.fallbackReason ?? "unknown")")
+        var listCaret = try await place(paragraph: 150, from: 4, to: 4, reading: 148)
+        try check(listCaret.scroll > 1_000 && listCaret.anchorOffset == 4 && listCaret.focused,
+                  "Structured fixture was not established: \(listCaret)")
+        var expectedItem = item(150)
+        for hover in [true, false] {
+            let name = hover ? "Hover" : "Explicit"
+            try check(await closeNote(), "Rich close failed: \(model.error ?? "unknown")")
+            during = try await reopen(structured, hover: hover)
+            try check(abs(during.scroll - listCaret.scroll) < 1 && during.sameSelection(listCaret),
+                      "\(name) structured reopen was not restored before its animation: \(during), expected \(listCaret)")
+            // The frames a hidden page deferred have run by now. The editor
+            // must still own focus, the DOM selection and an on-screen caret.
+            settled = try await afterReveal()
+            try check(abs(settled.scroll - listCaret.scroll) < 1 && settled.sameSelection(listCaret) && settled.focused &&
+                      ownsKeyboard && settled.caretOnScreen,
+                      "\(name) structured reopen lost its caret after becoming visible: \(settled), during \(during), expected \(listCaret)")
+            // A key through the real window and responder path inserts there
+            // and the page does not scroll.
+            try postSmokeKey("x", keyCode: 7)
+            expectedItem = expectedItem.replacingOccurrences(of: "Item", with: "Itemx")
+            try await waitForText(150, expectedItem, "Typing in a reopened list item did not insert at the restored caret")
+            settled = try await afterReveal()
+            try check(abs(settled.scroll - listCaret.scroll) < 1 && settled.anchorOffset == 5 && settled.headOffset == 5 &&
+                      settled.anchor == expectedItem && settled.caretOnScreen,
+                      "Typing in a reopened list item moved the caret or viewport: \(settled)")
+            // Put the caret back for the next pass; the edit stays in the note.
+            let again = try await place(paragraph: 150, from: 4, to: 4, reading: 148)
+            try check(abs(again.scroll - listCaret.scroll) < 1 && again.anchorOffset == 4, "Structured fixture drifted: \(again)")
+            listCaret = again
+        }
+        try check(await closeNote(), "Rich close failed: \(model.error ?? "unknown")")
+
+        // 7. A plain-text note in the rich shell uses the native editor and the same contract.
+        let plain = directory.appendingPathComponent("rich-reopen-plain.txt")
+        let plainSource = (0..<180).map { "Plain line \($0) 🐸\n" }.joined()
+        try Data(plainSource.utf8).write(to: plain, options: .atomic)
+        await openFile(plain)
+        guard let native = panel.contentView.flatMap({ EditorProbe.find(in: $0) }) else { throw CocoaError(.featureUnsupported) }
+        try check(!richEditor.active && panel.firstResponder === native.view, "Plain text did not focus the native editor")
+        let plainCaret = NSRange(location: (plainSource as NSString).range(of: "Plain line 5 ").location, length: 0)
+        native.setSelectedRange(plainCaret)
+        native.view.scrollRangeToVisible((plainSource as NSString).range(of: "Plain line 150"))
+        let plainOrigin = native.enclosingScrollView!.contentView.bounds.origin
+        try check(plainOrigin.y > 500, "Plain viewport fixture did not scroll")
+        try check(await closeNote(), "Plain close failed: \(model.error ?? "unknown")")
+        testPointer = CGPoint(x: trigger.midX, y: trigger.midY)
+        let plainOpening = Task { await self.openFile(plain, on: display, fromHover: true) }
+        try await waitForSmoke { self.presenter.phase == .expanding }
+        guard let reopenedNative = panel.contentView.flatMap({ EditorProbe.find(in: $0) }) else { throw CocoaError(.featureUnsupported) }
+        try check(panel.isKeyWindow && panel.firstResponder === reopenedNative.view &&
+                  reopenedNative.selectedRange() == plainCaret &&
+                  abs(reopenedNative.enclosingScrollView!.contentView.bounds.origin.y - plainOrigin.y) < 1,
+                  "Plain-text reopen in the rich shell was not restored and focused before its animation")
+        await plainOpening.value
+        testPointer = nil
+        try check(abs(reopenedNative.enclosingScrollView!.contentView.bounds.origin.y - plainOrigin.y) < 1 &&
+                  reopenedNative.selectedRange() == plainCaret, "Plain-text reopen moved after its animation")
+        try check(await closeNote(), "Plain close failed: \(model.error ?? "unknown")")
+        print("RICH_REOPEN_SMOKE_PASS: actual WebKit explicit/hover reopen restores selection, caret and independent viewport before the opening animation, routed typing during the animation without a click, list and code-block notes keep focus, DOM selection and an on-screen caret after the first visible frames with typing in place, natural reveal, untitled draft, Source round trip, external-edit and file-switch invalidation, plain-text fallback")
     }
     private func runHoverSettingsChecks(display: NSScreen) async throws {
         func check(_ value: Bool, _ message: String) throws {

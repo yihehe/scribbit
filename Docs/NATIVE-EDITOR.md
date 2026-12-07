@@ -65,12 +65,15 @@ flowchart LR
 
 ### Cursor and focus
 
-`NoteModel` keeps one native UTF-16 selection range for the last successfully
-opened file, separate from source text. Close can release its outgoing buffer
-without erasing that range. It is RAM-only: quitting loses the position, and
-successfully selecting another URL resets it. Failed opens/saves/reloads do not
-erase it. Successful opens still read disk first; explicit reload also clamps
-the current position against its newly loaded source.
+`NoteModel` owns the user's place in the current note for both editors: one
+native UTF-16 selection range, the native clip origin, and the rich editor's
+position (see [MILKDOWN-EDITOR.md](MILKDOWN-EDITOR.md#reopening-in-place)). The
+place is separate from source text, so close can release its outgoing buffer
+without erasing it. It is RAM-only: quitting loses it. It belongs to the note's
+identity: successfully selecting another URL, discarding an untitled draft, or
+Reset App forgets all of it. Failed opens/saves/reloads do not erase it.
+Successful opens still read disk first; explicit reload also clamps the current
+selection against its newly loaded source.
 
 The coordinator checkpoints selection notifications and completed text/history
 changes. These checkpoints do not publish SwiftUI changes or scan the document.
@@ -84,15 +87,21 @@ Recreating the editor after preview also restores the selection.
 a composed character to its beginning, and expands a partial selection to whole
 characters. It does not diff/remap offsets through external edits. Only actual
 source replacement clears native history; restoring a selection alone does not.
-After reveal/layout the controller preserves a restored viewport, or shows the
-native selection if no valid viewport is available.
-Both menu-open and completed hover-open activate the panel and make the editor
-first responder at its restored selection. This lets typing resume without a
-click that would otherwise relocate the caret. Hover entry still requires its
+Restoration and focus both happen while the panel is still hidden. The
+controller lays out the hosted content, which applies the restored selection and
+the one-shot viewport, and then makes the editor first responder before asking
+the presenter to reveal. Focusing preserves a restored viewport, or shows the
+native selection if no valid viewport is available. The window becomes key as
+the opening animation starts, so a key typed while the notch is still expanding
+lands at the restored caret. After the animation the controller only repeats
+the focus request if the editor is not already first responder; an editor that
+holds the keyboard is left exactly where it is.
+Both menu-open and completed hover-open do this. Typing resumes without a click
+that would otherwise relocate the caret. Hover entry still requires its
 configured dwell (100 ms by default) and a fresh eligibility check after reading
 disk. Losing activation closes an unpinned note even if no typing/click occurred
 after hovering.
-There is no delayed focus timer or custom mouse handling.
+There is no delayed focus timer, late scroll correction or custom mouse handling.
 
 ### Independent viewport restoration
 
@@ -108,7 +117,8 @@ The production store separately retains its bounded watcher-validated snapshot. 
 fingerprints the validated store snapshot on the worker; explicit reload bypasses
 the store cache. Matching file
 URL and fingerprint permit viewport restoration; changed bytes, a different file,
-or a new app instance discard it. Same-length external edits and canonically equal
+or a new app instance discard it. The rich position follows the same rule and is
+dropped at the same moments. Same-length external edits and canonically equal
 but byte-different Unicode also invalidate it. Failed operations keep the existing
 position. Explicit reload preserves the viewport only for identical source.
 

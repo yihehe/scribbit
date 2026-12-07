@@ -101,6 +101,45 @@ enum RichMarkdownPolicy {
     }
 }
 
+/// Where the user was in a rich document. ProseMirror positions cannot be
+/// remapped onto different Markdown, so a position names the exact source it
+/// was measured against; an import of any other bytes starts at the top.
+struct RichEditorPosition: Equatable {
+    /// ProseMirror's own selection JSON: a kind and its integer offsets.
+    struct Selection: Equatable {
+        var type: String
+        var offsets: [String: Int]
+    }
+    /// SHA-256 of the Markdown this position describes.
+    var source: Data
+    var selection: Selection?
+    var scroll: Double
+
+    /// Accepts only the bounded shape the editor reports with a snapshot.
+    init?(snapshot body: [String: Any], source: Data = Data()) {
+        guard let scroll = (body["scroll"] as? NSNumber)?.doubleValue, scroll.isFinite else { return nil }
+        self.source = source
+        self.scroll = max(0, scroll)
+        if let json = body["selection"] as? [String: Any], let type = json["type"] as? String,
+           (1...16).contains(type.count), type.allSatisfy({ $0.isASCII && $0.isLetter }) {
+            var offsets: [String: Int] = [:]
+            for key in ["anchor", "head", "pos"] {
+                if let offset = json[key] as? Int, offset >= 0 { offsets[key] = offset }
+            }
+            selection = Selection(type: type, offsets: offsets)
+        }
+    }
+    var payload: [String: Any] {
+        guard let selection else { return ["scroll": scroll] }
+        var json: [String: Any] = selection.offsets
+        json["type"] = selection.type
+        return ["scroll": scroll, "selection": json]
+    }
+    static func fingerprint(_ source: String) async -> Data {
+        await Task.detached(priority: .userInitiated) { Data(SHA256.hash(data: Data(source.utf8))) }.value
+    }
+}
+
 /// Concrete editor integration at the existing native/web boundary, not a
 /// replacement for NoteSession or NoteStore. It never reads or writes files.
 @MainActor
@@ -130,6 +169,9 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
     @Published private(set) var needsRecovery = false
     var changed: (Bool) -> Void = { _ in }
     var failed: (String) -> Void = { _ in }
+    /// Reports the user's place with every accepted snapshot. The note model
+    /// owns it; this editor keeps no position of its own between documents.
+    var positionCaptured: (RichEditorPosition) -> Void = { _ in }
     private(set) var web: WKWebView!
     private let imagePreviews = ImageAssetPreviewHandler()
     private var token = UUID().uuidString
@@ -152,9 +194,7 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
     private var committedDocument: Data?
     private var capturedDocument: Data?
     private var readOnly = false
-    private var position: [String: Any]?
-    private var identity = ""
-    private var positionCheckpoint: (identity: String, fingerprint: Data, position: [String: Any])?
+    private var snapshotPosition: RichEditorPosition?
 
     func createView() -> WKWebView {
         if let web { return web }
@@ -164,6 +204,8 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
         config.setURLSchemeHandler(RichResourceHandler(bundle: BrandAssets.resourceBundle), forURLScheme: RichMarkdownPolicy.scheme)
         config.setURLSchemeHandler(imagePreviews, forURLScheme: ImageAssetPreviewHandler.scheme)
         config.userContentController.add(self, name: "richEditor")
+        // Once it exists the view stays in the note hierarchy, so say so.
+        objectWillChange.send()
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.setAccessibilityLabel("Rich Markdown note")
@@ -194,18 +236,21 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
             }
         }
     }
-    func prepare(source: String, url: URL?) async {
-        invalidate(preservePosition: true)
+    /// `position` is applied inside the import itself, so the document is
+    /// already at its caret and scroll offset when this returns, before any
+    /// caller shows the view. It is ignored unless it describes these bytes.
+    func prepare(source: String, url: URL?, position: RichEditorPosition? = nil) async {
+        invalidate()
         fallbackReason = RichMarkdownPolicy.eligibility(source: source, url: url)
         guard fallbackReason == nil else { return }
-        identity = url?.absoluteString ?? "untitled"
+        let preparing = generation
+        var restored: RichEditorPosition?
+        if let position, await RichEditorPosition.fingerprint(source) == position.source { restored = position }
+        guard generation == preparing else { return }
         noteURL = url
-        let sourceFingerprint = await Self.fingerprint(source)
-        var restored: [String: Any]?
-        if let checkpoint = positionCheckpoint, checkpoint.identity == identity,
-           checkpoint.fingerprint == sourceFingerprint {
-            restored = checkpoint.position
-        }
+        // A prepared document starts editable so it can take the keyboard at
+        // once. The hosting view narrows this on its next update if it must.
+        readOnly = false
         originalSource = source
         sourceHasBOM = source.hasPrefix("\u{FEFF}")
         sourceUsesCRLF = source.contains("\r\n")
@@ -230,7 +275,7 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
                 timeoutLoad()
                 web.callAsyncJavaScript("window.scribbit.load(payload)", arguments: ["payload": [
                     "source": clean, "generation": currentGeneration, "readOnly": readOnly,
-                    "position": restored ?? [:], "imagesEnabled": imagesEnabled, "previews": previews
+                    "position": restored?.payload ?? [:], "imagesEnabled": imagesEnabled, "previews": previews
                 ]], in: nil, in: .page) { [weak self] result in
                     guard let self, self.generation == currentGeneration, self.loadWaiter != nil else { return }
                     if case .failure(let error) = result { self.abort(error) }
@@ -242,13 +287,13 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
                 // A rejected/timed-out import must not leave hidden source or
                 // permit late browser changes to dirty the native fallback.
                 let reason = fallbackReason
-                invalidate(preservePosition: true)
+                invalidate()
                 fallbackReason = reason
             }
         } catch {
             fallbackReason = error.localizedDescription
             let reason = fallbackReason
-            invalidate(preservePosition: true)
+            invalidate()
             fallbackReason = reason
         }
     }
@@ -290,9 +335,9 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
                 if case .failure(let error) = result { self.abort(error) }
             }
         }
-        if let capturedSource, let position {
-            let fingerprint = await Self.fingerprint(capturedSource)
-            positionCheckpoint = (identity, fingerprint, position)
+        if let capturedSource, var position = snapshotPosition {
+            position.source = await RichEditorPosition.fingerprint(capturedSource)
+            positionCaptured(position)
         }
         return capturedSource
     }
@@ -305,12 +350,9 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
         capturedDocument = nil
         if outcome != .closed { web?.evaluateJavaScript("window.scribbit?.unlock()", completionHandler: nil) }
     }
-    private static func fingerprint(_ source: String) async -> Data {
-        await Task.detached(priority: .userInitiated) { Data(SHA256.hash(data: Data(source.utf8))) }.value
-    }
-    func releaseClosedDocument() { invalidate(preservePosition: true) }
-    func adoptIdentity(_ url: URL) { identity = url.absoluteString; noteURL = url }
-    func invalidate(preservePosition: Bool = false) {
+    func releaseClosedDocument() { invalidate() }
+    func adoptIdentity(_ url: URL) { noteURL = url }
+    func invalidate() {
         cancelNativeImageImport()
         cancelImageAuxiliary()
         imageLease = nil; noteURL = nil; imageAliases.removeAll()
@@ -326,13 +368,12 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
         generation = UUID().uuidString
         active = false; canUndo = false; canRedo = false
         needsRecovery = false
-        mirror = nil; originalSource = ""; position = nil
+        mirror = nil; originalSource = ""; snapshotPosition = nil
         committedDocument = nil; capturedDocument = nil
-        if !preservePosition { positionCheckpoint = nil }
         web?.callAsyncJavaScript("window.scribbit?.clear(expected)", arguments: ["expected": previousGeneration], in: nil, in: .page, completionHandler: nil)
     }
-    func deactivateToSource(discardingDraft: Bool = false) {
-        invalidate(preservePosition: !discardingDraft)
+    func deactivateToSource() {
+        invalidate()
         fallbackReason = nil
     }
     func focus() { guard active, !needsRecovery else { return }; web.evaluateJavaScript("window.scribbit?.focus()", completionHandler: nil) }
@@ -496,14 +537,7 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
             }
             mirror = doc; mirrorRevision = next; revision = next
             capturedDocument = data
-            if let scroll = body["scroll"] as? Double, scroll.isFinite {
-                var checkpoint: [String: Any] = ["scroll": max(0, scroll)]
-                if let selection = body["selection"] as? [String: Int],
-                   let from = selection["from"], let to = selection["to"], from >= 0, to >= 0 {
-                    checkpoint["selection"] = ["from": from, "to": to]
-                }
-                position = checkpoint
-            } else { position = nil }
+            snapshotPosition = RichEditorPosition(snapshot: body)
             flushID = nil
             flushWaiter?.resume(returning: acceptedSource); flushWaiter = nil
         case "flushError":
@@ -537,7 +571,7 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
             // Source editing and a released/hidden document have no live rich
             // draft. A background WebKit eviction must not dirty either one or
             // offer recovery controls for an editor that is not active.
-            invalidate(preservePosition: true)
+            invalidate()
         }
         pageReady = false
         loadPage()

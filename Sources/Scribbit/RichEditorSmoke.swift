@@ -3,8 +3,9 @@ import WebKit
 import ScribbitCore
 
 /// Opt-in integration harness using the packaged JS and a real WKWebView.
-/// It never creates AppDelegate, reads preferences, changes login registration,
-/// uses the system clipboard, or opens a user-selected file.
+/// Only its final reopen check creates an AppDelegate, and that one is isolated:
+/// RAM settings and no login changes. Nothing here reads preferences, changes
+/// login registration, uses the system clipboard, or opens a user-selected file.
 @MainActor
 final class RichEditorSmoke: NSObject, NSApplicationDelegate {
     let output: URL
@@ -306,5 +307,13 @@ final class RichEditorSmoke: NSObject, NSApplicationDelegate {
         print("RICH_LIST_SPACE_PASS")
         try await verifyMarkdownParity(editor: editor)
         try await verifyImageWorkflow()
+        // The real controller owns reveal order and focus. Image support follows
+        // the bundle's own policy; these text-only fixtures need no folder grant.
+        let reopen = output.appendingPathComponent("reopen-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: reopen, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: reopen) }
+        panel.orderOut(nil)
+        let shell = AppDelegate(isolated: true, richMarkdown: true)
+        try await shell.runIsolatedRichReopenChecks(directory: reopen)
     }
 }

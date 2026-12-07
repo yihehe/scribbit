@@ -265,18 +265,77 @@ Successful mode changes clear stale operation errors. Discard Rich Draft appears
 only for recovery/error states, with explicit destructive confirmation; a normal
 mode change never asks to discard. WebKit crash Restore remains available.
 
-Rich selection and independent scroll metadata are checkpointed for unchanged
-source/file. Native source retains independently remembered, UTF-16-clamped
-selection and viewport metadata. There is no promise of DOM-to-source cursor
-mapping: changed source does not reuse a stale rich position. Actual document
-replacement starts that editor's new undo history; undo cannot cross documents.
-Structural node selection restoration remains a later acceptance item.
-
 Visible-note confirmations, Save As/Copy and errors use camera-safe attached
 sheets at the real parent ordering band, under dismissal/focus holds. Hidden-note
 Open/New pickers may still use app-modal panels, where the elevated note cannot
 cover them. This avoids the earlier hidden Reload confirmation deadlock without
 raising arbitrary global window levels or touching WebKit private views.
+
+### Reopening in place
+
+A reopened rich note is meant to look as if it never closed: same scroll offset,
+same caret or selection, and the keyboard already in the editor.
+
+Every accepted snapshot reports the editor's place alongside the document:
+ProseMirror's own selection JSON (caret, range with its direction, node or table
+cell selection) and the page scroll offset. Native validates that bounded shape,
+stamps it with the SHA-256 of the exact Markdown the snapshot was accepted as,
+and hands it to `NoteModel`, which owns the place for both editors. The rich
+editor keeps no position between documents. See
+[NATIVE-EDITOR.md](NATIVE-EDITOR.md#restoring-editing-position) for the shared
+identity rules: file switch, discarded draft and reset forget it; external byte
+changes and changed reloads drop it.
+
+Every import (open, hover open, untitled reopen, Source to Rich, reload) is
+offered the model's position. The editor uses it only when the source being
+imported hashes to the position's fingerprint, so there is no DOM-to-source
+cursor mapping and changed source never reuses a stale rich position: it starts
+at the document start. Native source keeps its independently remembered,
+UTF-16-clamped selection and viewport. Actual document replacement starts that
+editor's new undo history; undo cannot cross documents.
+
+Restoration happens inside `load`, before the `loaded` message. The new
+document, Milkdown's settled trailing typing paragraph and the selection
+(`Selection.fromJSON`) are composed on an `EditorState` with `state.apply` and
+reach the view in one `updateState`; then `window.scrollTo` forces layout and
+places the page. It is deliberately not deferred to `requestAnimationFrame`: a
+page in an ordered-out window runs no frame callbacks, which previously left the
+note at the top until it was already on screen. A selection that no longer fits
+is clamped to the nearest valid position, and a failed restoration never rejects
+the document.
+
+The selection must be on the state before the view renders it, not dispatched
+afterwards. Crepe's list items read `view.state.selection` when they mount and
+dispatch that anchor and head again from one `requestAnimationFrame`. In a
+hidden page that callback waits for the first visible frame. When the selection
+was dispatched after the document, every list item had captured the start of
+the document, so the first frame after the panel appeared moved the caret
+there: scroll stayed right, the caret was off screen, and the first key
+scrolled the note to the top. Mounted under the final selection, the late
+dispatch sets what is already set. It can carry only an anchor and a head, so
+for a node, table-cell or whole-document selection `load` registers one frame
+callback of its own, which runs after Crepe's in the same frame and puts the
+original selection back only if the document is unchanged and the selection is
+exactly Crepe's text-range conversion. It corrects nothing else and does not
+repeat.
+
+Three things make the restored offset exact rather than approximate:
+
+- Once created, the WKWebView stays in the note hierarchy. A closed note or
+  Source mode covers it instead of removing it, so an import lays out in a view
+  that already has its window and final size.
+- A prepared document starts editable, so the controller can focus it before
+  the panel is revealed without waiting for a SwiftUI update.
+- Measured image sizes are remembered per managed source for the life of the
+  page. Managed sources are content hashes, so a size stays true; reopened lazy
+  images reserve their boxes immediately and the document keeps its height.
+  This is presentation only and is lost with the page.
+
+The controller then lays out, makes the web view first responder and calls the
+editor's focus command, all before the opening animation begins. WebKit learns
+that its window became key through its own asynchronous message, so
+`document.hasFocus()` turns true a moment into the animation; key events are
+ordered after that message and are not lost.
 
 ## Recovery, resources and security
 
@@ -285,8 +344,8 @@ raising arbitrary global window levels or touching WebKit private views.
   surface; Restore reloads the last acknowledged document. Latest unacknowledged
   edits/live preedit may be missing. No persistent recovery journal or zero-loss
   promise was added.
-- Close releases source/history/RAM mirror after collapse, retaining only small
-  position/fingerprint metadata. WebKit remains warm; whole-app plus helper-process
+- Close releases source/history/RAM mirror after collapse, retaining only the
+  note model's small position/fingerprint metadata. WebKit remains warm; whole-app plus helper-process
   memory/energy must be measured before selecting a production lifetime policy.
 - Static HTML/JS/CSS and code grammars are bundled. Nonpersistent WebKit storage,
   deny-by-default CSP, no connections/CDN/fonts/analytics/remote images, exact
