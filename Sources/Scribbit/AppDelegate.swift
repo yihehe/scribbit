@@ -41,9 +41,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             richEditor.changed = { [weak currentModel] dirty in currentModel?.editorDidChange(dirty) }
             richEditor.failed = { [weak currentModel] error in currentModel?.error = error }
             richEditor.positionCaptured = { [weak currentModel] position in currentModel?.rememberRichPosition(position) }
-            richEditor.imageFolderGrant = { [weak self] note,prompt,renew in
-                try await self?.authorizeImageFolder(note:note,prompt:prompt,renew:renew)
-            }
             richEditor.imageChooser = { [weak self] in await self?.chooseImageFile() }
             richEditor.imageDescription = { [weak self] alt in await self?.askImageDescription(alt) }
             richEditor.imageSaveFirst = { [weak self] in await self?.offerSaveBeforeImage() }
@@ -229,7 +226,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             about: { [weak self] in self?.about() },
             quit: { [weak self] in self?.quit() },
             shortcuts: ShortcutList.sections(from: NSApp.mainMenu,
-                                             extraKeys: [#selector(closeAction): ["⎋"]])))
+                                             extraKeys: [#selector(closeAction): ["⎋"]]),
+            imageFolderName: imageFolderName()))
         // Settings and its Keyboard Shortcuts page swap in place; let the
         // popover follow the shown page's height.
         (settingsPopover.contentViewController as? NSHostingController<SettingsPopupView>)?.sizingOptions = .preferredContentSize
@@ -388,22 +386,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             await revealPanel(on: screen, fromHover: fromHover)
         }
     }
-    private func openFile(_ selected: URL, on screen: NSScreen? = nil, fromHover: Bool = false,
-                          offerImageAccess: Bool = false) async {
+    private func openFile(_ selected: URL, on screen: NSScreen? = nil, fromHover: Bool = false) async {
         guard !closing, presenter.isTransitioning == false else { return }
         let url = selected.resolvingSymlinksInPath()
         let scoped = selected.startAccessingSecurityScopedResource()
-        var fromHover = fromHover
-        switch await admitImageFolder(for: url, offer: offerImageAccess) {
-        case .declinedRequired:
-            if scoped { selected.stopAccessingSecurityScopedResource() }
-            showError("Note not opened", "This note contains images, so opening it requires access to its folder. Choose the note again and authorize its folder to open it.")
-            return
-        case .prompted:
-            // The pointer has moved during the dialog; this is no longer a hover.
-            fromHover = false
-        case .unchanged: break
-        }
         guard await model.open(url) else {
             if scoped { selected.stopAccessingSecurityScopedResource() }
             showError("Cannot open note", model.error ?? "Unknown error")
@@ -418,32 +404,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         do { try remember(selected) }
         catch { model.error = "The file opened, but its location could not be remembered: \(error.localizedDescription)" }
         await revealPanel(on: screen, fromHover: fromHover)
-    }
-    private enum ImageFolderAdmission { case unchanged, prompted, declinedRequired }
-    /// Notes whose optional open-time folder request was declined this session;
-    /// image insertion still asks on demand.
-    private var declinedImageFolders: Set<String> = []
-    /// Image-enabled .md notes ask for their folder grant when opened. A note
-    /// that already references managed images cannot open without it. Granting
-    /// only stores a bookmark: the .assets folder is created by the first image.
-    private func admitImageFolder(for url: URL, offer: Bool) async -> ImageFolderAdmission {
-        guard let richEditor, richEditor.imagesEnabled, url.pathExtension.lowercased() == "md",
-              (try? await authorizeImageFolder(note: url, prompt: false, renew: false)) == nil else { return .unchanged }
-        let required = await Task.detached {
-            (try? DiskNoteStore().read(url)).map { ManagedImageReference.appearsManaged(in: String(decoding: $0, as: UTF8.self)) } ?? false
-        }.value
-        let key = ImageFolderAuthorization.canonicalPath(url)
-        let request = ImageFolderOpenRequest.decide(hasGrant: false, hasImages: required, explicitOpen: offer,
-                                                    declinedThisSession: declinedImageFolders.contains(key))
-        guard request != .none else { return .unchanged }
-        let message = required
-            ? "This note contains images. Choose the folder containing it to open the note and show its images."
-            : "Choose the folder containing this note to allow adding images. You can skip this; Scribbit will ask again when you insert an image."
-        let granted = (try? await authorizeImageFolder(note: url, prompt: true, renew: false, message: message)) != nil
-        if granted { declinedImageFolders.remove(key); return .prompted }
-        if required { return .declinedRequired }
-        declinedImageFolders.insert(key)
-        return .prompted
     }
     private func revealPanel(on screen: NSScreen? = nil, fromHover: Bool) async {
         let destination = screen ?? NSScreen.screens.first(where: { $0.frame.contains(self.pointerLocation) }) ?? NSScreen.main
@@ -575,7 +535,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         picker.allowsMultipleSelection = false
         let response = picker.runModal()
         presentingDialog = false
-        if response == .OK, let url = picker.url { await openFile(url, offerImageAccess: true) }
+        if response == .OK, let url = picker.url { await openFile(url) }
     }
     private func createFile() async {
         guard !presentingDialog, !model.isBusy, !closing, presenter?.isTransitioning != true else { return }
@@ -593,7 +553,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             showError("Cannot create note", model.error ?? "A file operation is already in progress.")
             return
         }
-        await openFile(url, offerImageAccess: true)
+        await openFile(url)
     }
     /// Drafts survive ordinary dismissal. Only explicit replacement or quit asks
     /// whether to save/discard; cancelling either dialog leaves the draft intact.
@@ -678,37 +638,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         guard let richEditor, richEditor.active else {model.error="Switch to supported rich Markdown and select an image first. No conversion was made.";return}
         Task { await richEditor.describeSelectedImage() }
     }
-    private func authorizeImageFolder(note:URL,prompt:Bool,renew:Bool,message:String? = nil) async throws -> ImageFolderAuthorization.Lease? {
-        if !renew {
-            for bookmark in settings.imageFolderBookmarks.reversed() {
-                if let lease = try? ImageFolderAuthorization.resolve(bookmark,note:note) { return lease }
-            }
-        }
-        guard prompt else { return nil }
-        // Save a Copy owns the busy/dialog gate across its sequential folder
-        // grants. Other actions must not stack a second sheet on an active one.
-        guard !presentingDialog || model.isBusy else { return nil }
-        let previousDialog = presentingDialog
-        presentingDialog = true
-        defer { if previousDialog { presentingDialog = true } else { finishNoteDialog() } }
-        let picker = NSOpenPanel()
-        picker.title = "Authorize this note's parent folder"
-        picker.message = message ?? "Choose the folder containing this note to allow local image sidecars. The note-file grant does not authorize sibling images."
-        picker.canChooseFiles = false; picker.canChooseDirectories = true; picker.allowsMultipleSelection = false
-        picker.directoryURL = note.deletingLastPathComponent(); picker.prompt = "Authorize Folder"
-        // Open-time requests happen before the note's panel is shown.
-        let response: NSApplication.ModalResponse
-        if panel.isVisible { response = await presentNoteSheet(picker) }
-        else { NSApp.activate(ignoringOtherApps: true); response = picker.runModal() }
-        guard response == .OK, let selected = picker.url else { return nil }
-        guard selected.isFileURL, ImageFolderAuthorization.canonicalPath(selected) == ImageFolderAuthorization.canonicalPath(note.deletingLastPathComponent()) else {
-            throw RichMarkdownPolicy.failure("Choose the exact parent folder containing this note. No image files were changed.")
-        }
-        let bookmark = try ImageFolderAuthorization.bookmark(forChosenDirectory:selected,note:note)
-        settings.imageFolderBookmarks = ImageFolderAuthorization.merged(settings.imageFolderBookmarks, adding: bookmark, directory: selected)
-        return try ImageFolderAuthorization.resolve(bookmark,note:note)
-    }
-    private func chooseImageFile() async -> ImageFolderAuthorization.Lease? {
+    private func chooseImageFile() async -> URL? {
         guard !presentingDialog, !closing, model.isOpen else { return nil }
         presentingDialog = true
         defer { finishNoteDialog() }
@@ -718,7 +648,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         picker.allowedContentTypes = [.png,.jpeg,.tiff]
         picker.canChooseFiles = true; picker.canChooseDirectories = false; picker.allowsMultipleSelection = false
         guard await presentNoteSheet(picker) == .OK, let selected = picker.url else { return nil }
-        return ImageFolderAuthorization.Lease(url:selected)
+        return selected
     }
     private func askImageDescription(_ current:String) async -> String? {
         guard !presentingDialog, !closing, !model.isBusy else { return nil }
@@ -838,6 +768,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
               !model.isBusy, !closing, let candidate, hover.canOpen(candidate),
               target(at: pointerLocation) == candidate else { return }
         scheduleDwell(for: candidate)
+    }
+    /// Where this note's images are written, for the settings caption. Only
+    /// image-enabled builds and saved Markdown notes have one.
+    private func imageFolderName() -> String? {
+        guard richEditor?.imagesEnabled == true, let url = model.url, !model.isUntitled,
+              url.pathExtension.lowercased() == "md" else { return nil }
+        return try? ManagedImageReference.root(forNoteStem: url.deletingPathExtension().lastPathComponent)
     }
     /// Applies live while the slider moves: the open surface is reconfigured in
     /// its expanded state, and the settings popover follows its gear anchor.

@@ -6,6 +6,10 @@ Original design record above; implementation subsequently approved. November 20
 user-approved amendment: support image copy/paste within the same live note
 through retained page-local Slice provenance and fresh native asset verification,
 not by admitting arbitrary image HTML. GUI/manual acceptance remains separate.
+December 7 user-approved amendment: drop the parent-folder grant described under
+"Storage and authorization". Scribbit is not sandboxed, so the grant only added
+prompts; images use the note's realpath-resolved folder directly, with the same
+containment and publication rules. See IMAGE-SUPPORT-IMPLEMENTATION.md.
 
 ## Outcome and scope
 

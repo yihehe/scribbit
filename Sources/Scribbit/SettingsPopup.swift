@@ -38,6 +38,9 @@ struct SettingsPopupView: View {
     let about: () -> Void
     let quit: () -> Void
     var shortcuts: [ShortcutSection] = []
+    /// The note's `.assets` folder name in image-enabled builds. Images need
+    /// no folder permission, so settings says plainly where they are written.
+    var imageFolderName: String? = nil
     /// The shortcut reference replaces the settings page inside the same
     /// popover rather than stacking a second popover on it.
     @State private var showsShortcuts = false
@@ -102,6 +105,13 @@ struct SettingsPopupView: View {
             HStack(spacing: 6) {
                 Button("Choose File…", action: choose)
                 Button(model.isUntitled ? "Save As…" : "New File…", action: create)
+            }
+            if let imageFolderName {
+                Text("Images are saved in “\(imageFolderName)” next to this note.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+                    .accessibilityIdentifier("imageFolderCaption")
             }
             Divider().padding(.vertical, 10)
             // The menu bar is never shown (LSUIElement), so this reference is

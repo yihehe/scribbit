@@ -61,20 +61,20 @@ never note text, URLs or attribute values. Images are enabled only in the
 explicitly double-marked RAM/no-login Image Candidate. Normal builds remain
 Source fallback for images until actual WebKit/native/disk and manual gates
 pass. Read Docs/IMAGE-SUPPORT-IMPLEMENTATION.md before changing this boundary.
-Opening an image-enabled .md note asks for its folder grant when none resolves
-(ImageFolderOpenRequest): required for notes that already reference managed
-images (declining cancels the open), offered once per note and session on
-Choose File/New File otherwise (declining defers to on-demand insertion, and
-declining there rejects the insertion). Granting stores a bookmark only; never
-create the .assets folder before the first image is published.
-Keep source/ProseMirror/Swift managed-reference admission aligned, independent
-folder grants, FD/no-follow/hash/exclusive publication, publication-before-insert,
+Images need no folder grant or prompt: Scribbit is not sandboxed, so native
+code uses the note's folder, resolved with ImageAssetDirectory.resolvedFolder
+(realpath; URL.resolvingSymlinksInPath leaves /tmp, which the no-follow walker
+refuses). Never create the .assets folder before the first image is published.
+Settings names that folder under Note file in image builds. Do not reintroduce
+a grant unless the app becomes sandboxed.
+Keep source/ProseMirror/Swift managed-reference admission aligned,
+FD/no-follow/hash/exclusive publication, publication-before-insert,
 mapped pending decorations, capability-only previews and current-source portable
 copy. Never delete published assets on Undo/reset/failure or put preview URLs in
 canonical/clipboard state. Same-live-note image clipboard paste may resolve only
 the bounded retained page-local Slice through a random nonce and current
-generation, then native current-reference and on-disk hash verification under
-an existing grant. Never admit arbitrary image HTML/relative paths or treat MIME
+generation, then native current-reference and on-disk hash verification in the
+note's folder. Never admit arbitrary image HTML/relative paths or treat MIME
 alone as authority. Clear clipboard provenance on load/clear/recovery; preserve
 mapped cancellation, strict parity and one-step history. Keep the image typing input rule publicly removed
 so a filtered image transaction cannot swallow the closing keystroke. Preserve BOM for portable copies via worker-owned
@@ -166,9 +166,8 @@ authorization. Incognito: no external session/vault logging or activity uploads.
   Error recovery stays visible outside the disclosure.
   Toggling information/settings must retain native selection and undo.
   Cmd-Return must keep working while the information section is collapsed.
-  The settings popup has no Done, Save Now, Save a Copy, image or Authorize
-  Image Folder buttons: shortcuts, save-on-close, the error-bar Save a Copy and
-  the image prompts cover them. NSApp.mainMenu is never shown (LSUIElement);
+  The settings popup has no Done, Save Now, Save a Copy or image buttons:
+  shortcuts, save-on-close and the error-bar Save a Copy cover them. NSApp.mainMenu is never shown (LSUIElement);
   give every item a key equivalent. The popup's Keyboard Shortcuts list is
   derived from that menu, so new shortcuts appear there automatically.
 - Pin/Preview are togglable icon buttons, with selected appearance and accessible

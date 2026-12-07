@@ -92,7 +92,7 @@ not CSS that merely hides an active placeholder.
 | Unused/duplicate reference definitions | Native fallback; never silently remove them or apply incidental last-definition-wins behavior |
 | Raw HTML, footnotes, possible frontmatter, mixed/legacy line endings | Native fallback; no destructive conversion |
 | Exact no-attribute standalone `<br>`, `<br/>`, `<br />` | Admitted only in upstream empty-paragraph placeholder positions. Attributed/event-handler tags, inline HTML and other tags remain fallback |
-| Images in existing source | Normal builds: Source fallback. Explicit Image Candidate: bounded managed references render through native authorization/capabilities; missing images retain refs/placeholders |
+| Images in existing source | Normal builds: Source fallback. Explicit Image Candidate: bounded managed references in the note's `.assets` folder render through native capabilities; missing images retain refs/placeholders |
 | Image/file paste/drop | Image Candidate: static PNG/JPEG/TIFF via chooser/event File, or same-live-note retained image Slice after native verification; external image HTML and drops rejected atomically. Normal builds: image insertion disabled |
 | Floating block drag/add handle | Disabled through the public block target filter; BlockEdit stays enabled so slash commands still work |
 | Automatic heading DOM ids | Public `headingIdGenerator` configured to return empty ids; derived anchors are not part of this editor. Actual heading levels/text and Markdown link semantics stay checked |
@@ -122,9 +122,9 @@ prospective-transaction gate only, excluding DOM/layout/paint/IME and all WebKit
 or whole-app costs. Reproduction is in the bundled-JS tests; ignored raw output
 is build/milkdown-admission-benchmark.json. They do not prove interactive latency.
 
-**Images are candidate-only, not enabled in normal builds.** Selecting a note
-never authorizes sibling assets. The explicit Image Candidate uses separate
-parent-folder grants, immutable normalized PNG sidecars, mapped pending
+**Images are candidate-only, not enabled in normal builds.** The explicit Image
+Candidate stores images beside the note without a separate folder grant
+(Scribbit is not sandboxed), using immutable normalized PNG sidecars, mapped pending
 insertion, one-step image history, native alt-description editing, secure
 capabilities and current-source portable copy. Untitled insertion offers Save As
 then requires repeating the action; no clipboard File survives Save As.
@@ -135,8 +135,8 @@ saving. Reference-style/remote/unmanaged image syntax remains Source fallback;
 external image-rich HTML and drops remain rejected. Same-live-note copy/paste
 uses a bounded page-RAM Slice selected by an unpredictable clipboard nonce,
 never pasted HTML paths; native verifies current references and actual asset
-bytes under an existing folder grant. Stale/cross-note, removed, missing or
-unauthorized image copies fail atomically. Literal typed image Markdown does
+bytes in the note's folder. Stale/cross-note, removed or missing image copies
+fail atomically. Literal typed image Markdown does
 not auto-convert through an image input rule; use explicit chooser/paste or edit
 Markdown in Source. Save/close/copy during import visibly
 requires Finish or Cancel. See the

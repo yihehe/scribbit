@@ -3,14 +3,14 @@ import WebKit
 import ScribbitCore
 
 /// Dedicated scheme authority. Browser requests carry ONLY an opaque token;
-/// relative references and directory leases are installed by native code.
+/// relative references and the note's folder are installed by native code.
 /// Registration alone does not enable image admission or import.
 @MainActor
 final class ImageAssetPreviewHandler: NSObject, WKURLSchemeHandler {
     static let scheme = "scribbit-asset"
     private struct Capability {
         let reference: ManagedImageReference
-        let lease: ImageFolderAuthorization.Lease
+        let folder: URL
     }
     private let renderer = ImagePreviewRenderer()
     private var capabilities: [String: Capability] = [:]
@@ -20,19 +20,19 @@ final class ImageAssetPreviewHandler: NSObject, WKURLSchemeHandler {
 
     /// The caller must reconstruct references from the CURRENT native-validated
     /// document, never accept a persisted browser manifest as filesystem access.
-    func configure(references: Set<ManagedImageReference>, lease: ImageFolderAuthorization.Lease?, aliases: [String: ManagedImageReference] = [:]) async -> [String: String] {
+    func configure(references: Set<ManagedImageReference>, folder: URL?, aliases: [String: ManagedImageReference] = [:]) async -> [String: String] {
         invalidate()
         let expected = generation
         await renderer.clear()
         guard generation == expected else { return [:] }
-        return update(references:references,lease:lease,aliases:aliases)
+        return update(references:references,folder:folder,aliases:aliases)
     }
     /// Additive within one note generation: an image deleted before an import
     /// keeps its preview so Undo restores it rather than a placeholder. Only
     /// references outside the current document are evicted, and only at the cap.
     /// configure()/invalidate() start a fresh generation on note switch/reset.
-    func update(references:Set<ManagedImageReference>,lease:ImageFolderAuthorization.Lease?,aliases:[String:ManagedImageReference] = [:]) -> [String:String] {
-        guard let lease else { invalidate(); return [:] }
+    func update(references:Set<ManagedImageReference>,folder:URL?,aliases:[String:ManagedImageReference] = [:]) -> [String:String] {
+        guard let folder else { invalidate(); return [:] }
         let limit=ImageAssetLimits.referencedCount
         let current=references.sorted(by:{$0.source < $1.source}).prefix(limit)
         let currentSet=Set(current)
@@ -44,7 +44,7 @@ final class ImageAssetPreviewHandler: NSObject, WKURLSchemeHandler {
             }
             guard assetURLs.count < limit else { break }
             let token=UUID().uuidString.lowercased()
-            capabilities[token]=Capability(reference:reference,lease:lease)
+            capabilities[token]=Capability(reference:reference,folder:folder)
             assetURLs[reference]="\(Self.scheme)://preview/\(token)"
         }
         var result: [String:String] = [:]
@@ -79,11 +79,10 @@ final class ImageAssetPreviewHandler: NSObject, WKURLSchemeHandler {
         let expected = generation
         pending[key] = Task { [weak self] in
             guard let self else { return }
-            defer { withExtendedLifetime(capability.lease) {} }
             let result: Result<ImagePreview, Error>
             do {
                 result = .success(try await renderer.thumbnail(capability.reference,
-                    authorizedParent: capability.lease.url, generation: expected.uuidString))
+                    authorizedParent: capability.folder, generation: expected.uuidString))
             } catch { result = .failure(error) }
             guard !Task.isCancelled, generation == expected, pending.removeValue(forKey: key) != nil else { return }
             guard self.capability(url) != nil else { task.didFailWithError(Self.unavailable()); return }
@@ -102,6 +101,6 @@ final class ImageAssetPreviewHandler: NSObject, WKURLSchemeHandler {
         pending.removeValue(forKey: ObjectIdentifier(task))?.cancel()
     }
     private static func unavailable() -> NSError {
-        NSError(domain: "ScribbitImagePreview", code: 1, userInfo: [NSLocalizedDescriptionKey: "Image unavailable. Authorize its folder or choose Retry."])
+        NSError(domain: "ScribbitImagePreview", code: 1, userInfo: [NSLocalizedDescriptionKey: "Image unavailable. Restore the file, then choose Retry."])
     }
 }

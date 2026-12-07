@@ -119,14 +119,11 @@ final class NoteModelTests {
     @Test @MainActor func settingsResetRestoresOnlyOwnedValuesInIsolatedStore() {
         let settings = AppSettings(isolated: true)
         settings.bookmark = Data([1, 2])
-        settings.imageFolderBookmarks = [Data([3, 4])]
-        #expect(settings.imageFolderBookmarks == [Data([3, 4])])
         settings.didOfferLogin = true
         settings.animationSpeed = 1.75
         settings.hoverDelay = 0.9
         settings.reset()
         #expect(settings.bookmark == nil && !settings.didOfferLogin)
-        #expect(settings.imageFolderBookmarks.isEmpty)
         #expect(settings.animationSpeed == 1 && settings.hoverDelay == HoverDelay.defaultValue)
         settings.reset() // Idempotent.
         #expect(settings.bookmark == nil && !settings.didOfferLogin)
