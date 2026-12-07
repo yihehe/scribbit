@@ -25,7 +25,8 @@ Changing the rate during motion only affects subsequent transitions.
 | Shape geometry | Shoulder capped at 14 pt, lower radius capped at 28 pt; native circular arcs |
 | Hover entry / exit | Configurable 0–1000 ms dwell in 50 ms steps, default 100 ms; fixed 180 ms exit delay; reentry cancels dismissal |
 | Open-surface pointer grace | Hover dismissal allows 48 pt beyond each horizontal edge and 24 pt below the open surface, clipped to its display. The closed trigger and actual click contour do not grow |
-| Focus | Menu and completed hover openings activate the panel and focus the editor at the restored selection; type without clicking |
+| Focus | Menu and completed hover openings restore the note and focus its editor at the restored selection before the opening animation starts; type without clicking, even while the notch is still expanding |
+| Reopen | Scroll offset and caret/selection are in place while the panel is still hidden; nothing scrolls, refocuses or moves once content is visible |
 | Pin | Keeps the note open across pointer exit, outside clicks, and app deactivation; Done/Escape/normal quit still save and close |
 | Working-surface holds | Settings popup, menus, dialogs, file I/O, and active pointer drags inhibit hover dismissal |
 | About | Native panel-parented sheet with app icon/name/version and Close only; at panel level, below camera-safe content boundary |
@@ -82,7 +83,10 @@ flowchart LR
   noneditable, and its keyboard focus is resigned before save, so late keystrokes
   cannot enter an already-saved buffer during departure.
 - `AppDelegate` distinguishes hover openings from explicit menu openings for
-  pointer-exit dismissal, not keyboard focus: both focus the editor.
+  pointer-exit dismissal, not keyboard focus: both focus the editor. It lays
+  out and focuses the already-restored editor before calling the presenter, so
+  the content that fades in during the first 35% opacity hold is final. The
+  presenter itself still has no note or editor dependency.
   A pending hover rechecks pointer eligibility after disk read to avoid a late
   flash or activation after the pointer has left.
 - Production pointer reads always come from NSEvent. The isolated GUI harness can

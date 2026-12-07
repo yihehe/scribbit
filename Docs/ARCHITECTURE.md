@@ -72,15 +72,23 @@ stateDiagram-v2
 10. The worker releases saved source/baseline on close. The UI retains its
     outgoing presentation until collapse ends, with editing disabled, then clears it.
 11. Neither canceling a file picker nor a failed read creates/truncates the target.
-12. One RAM-only selection range survives source release for the last file.
-    Successful open/reload clamps it to the fresh source; a successful file
-    switch resets it. An open/reload revision requests restoration independently
+12. `NoteModel` owns one RAM-only place per note for both editors: the native
+    selection range, the native clip origin and the rich position. It survives
+    source release for the last file.
+    Successful open/reload clamps the selection to the fresh source; a successful
+    file switch, discarded draft or reset forgets the whole place. An open/reload revision requests restoration independently
     of source-byte changes. Native selection checkpoints do not publish view
     invalidations. See `NATIVE-EDITOR.md` for Unicode, composition and focus policy.
 13. An independent clip-view origin survives only when freshly read source matches
     the last displayed/saved source fingerprint. The file worker computes SHA-256;
     the session/UI contents are released, while the store may retain its one cache snapshot. Native layout restores/constrains the
     viewport once, and focus must not force an intentionally offscreen caret into view.
+14. The rich position (ProseMirror selection JSON and page offset) carries the
+    SHA-256 of the Markdown it was captured from and is applied only to an import
+    of exactly those bytes, inside the import, before the panel is shown.
+15. Reveal order is restore, lay out, focus, then animate. Menu and completed
+    hover opens give the editor the keyboard before the opening animation starts,
+    and nothing is scrolled or refocused once content is visible.
 
 ## Reusable presentation boundary
 

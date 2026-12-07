@@ -195,17 +195,39 @@ authorization. Incognito: no external session/vault logging or activity uploads.
 - Markdown files remain authoritative. Rich edits serialize only after safety
   checks; unchanged rich documents reuse the original bytes. Native-harness
   preview is read-only and intentionally limited.
-- Keep the last file's caret/selection separate from hidden source release.
-  Position is RAM-only, resets on successful file switch, and clamps to composed
-  UTF-16 character boundaries after fresh reads. Selection checkpoints must not
-  publish per-keystroke SwiftUI invalidations; open/reload revisions request
-  restoration even for identical source. Both menu and completed hover opens
-  must focus the native editor at the restored selection without a click.
-- Preserve cursor and viewport independently. Capture scroll position before
-  close and preview teardown; restore it once during native layout only for the
-  same source/file. Compare worker-computed SHA-256 fingerprints independently of the
-  bounded hidden store cache. Changed source falls back to showing the clamped cursor.
-  Focus must not undo viewport restoration; do not add a scroll lock or polling.
+- NoteModel owns one place per note for both editors, in RAM only: the native
+  UTF-16 caret, the native clip origin, and the rich position (ProseMirror
+  selection JSON plus page offset). Keep it separate from hidden source release.
+  It belongs to the note's identity: a successful file switch, discarded draft
+  or reset forgets all of it; failed operations keep it. RichMarkdownEditor only
+  reports a position with each accepted snapshot and applies one it is handed;
+  do not give it position storage between documents again.
+- Preserve cursor and viewport independently. The native caret clamps to composed
+  UTF-16 character boundaries after fresh reads. Both viewports are exact
+  measurements and survive only identical bytes: the native origin by comparing
+  worker-computed SHA-256 fingerprints independently of the bounded hidden store
+  cache, the rich position by the fingerprint of the Markdown it was captured
+  from. Never remap a rich position onto different source. Changed source falls
+  back to showing the clamped native cursor, or the document start in rich mode.
+  Selection checkpoints must not publish per-keystroke SwiftUI invalidations;
+  open/reload revisions request restoration even for identical source.
+- A reopened note must look as if it never closed. Restore while the panel is
+  still hidden: native once during layout, rich synchronously inside the web
+  import before native is told it loaded. A hidden page runs no frame callbacks,
+  so never defer rich restoration to one. Put the restored selection on the
+  `EditorState` handed to `updateState`, never in a later dispatch: Crepe list
+  items re-dispatch the selection they saw at mount on the first visible frame,
+  which otherwise sends the caret to the document start after reveal. Reopen
+  fixtures must include lists, not only paragraphs, and must sample after
+  frames have rendered on screen. Once created, the web view stays in
+  the note hierarchy, covered rather than removed, so imports lay out at its
+  final size. Menu and completed hover opens both hand the editor the keyboard
+  before the opening animation starts: the first key types at the restored
+  caret without a click, even mid-animation. Nothing may scroll, refocus or
+  move after content is visible. Focus must not undo viewport restoration; do
+  not add a scroll lock, polling, or a delayed focus/scroll correction.
+  Measured image sizes are cached per content-hash source for the page's life so
+  reopened lazy images reserve their boxes; do not key that cache by capability.
 - No polling timers, networking, global keyboard monitors, Accessibility prompts,
   or watchers just to implement notch hover. Preserve cancellation/reentry logic.
 - Open-note hover dismissal uses the separate display-clamped retention region,

@@ -86,6 +86,13 @@ extension RichEditorSmoke {
         editor.releaseClosedDocument()
         try require(await model.open(note),"Image fixture disk reopen failed")
         await editor.prepare(source:model.text,url:note)
+        // The page remembers measured sizes by content hash, so the reopened
+        // image reserves its box at once and the note's scroll offset stays true.
+        let reserved=try await js(editor,"""
+            const image=document.querySelector('.scribbit-image img');
+            return [image?.getAttribute('width'),image?.getAttribute('height')].join('x');
+            """) as? String
+        try require(reserved == "4x3","Reopened image did not reserve its measured box before loading: \(reserved ?? "nil")")
         let reopenedRender=try await rendered()
         try require(editor.active && reopenedRender,"Image failed after actual disk reopen")
         let observable=try await js(editor,"""

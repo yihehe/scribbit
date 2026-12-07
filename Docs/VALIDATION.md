@@ -1,5 +1,77 @@
 # Validation record
 
+## Seamless reopen — December 6, 2026
+
+Close and reopen now restore scroll offset and caret/selection while the panel
+is hidden and focus the editor before the opening animation, in Source and rich
+modes, for menu and hover opens. See MILKDOWN-EDITOR.md "Reopening in place" and
+NATIVE-EDITOR.md "Restoring editing position".
+
+| Check | Evidence |
+| --- | --- |
+| Bundled JS/JSDOM | 87 tests pass (81 before, 6 added): selection JSON for range/caret/node with direction, restoration inside load before the loaded message with frame callbacks disabled, node selection round trip, clamped/dropped invalid positions that never reject a document, top-of-document default, image geometry surviving document replacement |
+| Swift/native/filesystem | 223 tests in 32 suites pass (217 in 31 before): model ownership and invalidation of both viewports and the rich position, untitled/save-as/discard/reset, mode-switch capture under the busy gate, bounded position parsing and payload round trip |
+| Offline CI / shell | 26 Python tests and three shell runner contracts pass; the wrapper now requires RICH_REOPEN_SMOKE_PASS and EDITOR_REOPEN_SMOKE_PASS |
+| Actual WebKit, real controller | Full rich suite PASS on the Image Candidate and the normal bundle, including new RICH_REOPEN_SMOKE_PASS; Image Candidate repeated three times, all PASS |
+| Native GUI | Full native suite PASS on both bundles, including new EDITOR_REOPEN_SMOKE_PASS; Image Candidate repeated three times, all PASS |
+
+Bundles: build/reopen-final/Scribbit Image Candidate.app and
+build/reopen-final/Scribbit.app, strict signatures verified, not launched outside
+the harness. Logs: build/reopen-final/smoke-*/run.log and
+build/reopen/swift-test.log. The running manual-review candidate was not
+stopped, replaced or relaunched. No real notes, preferences or clipboard were
+read. No GUI rerun was needed for an input-interference failure.
+
+### The new checks fail against the previous implementation
+
+The two new GUI checks were written first and run against a build of the
+unchanged production code (build/baseline/).
+
+| Suite | Observation against the previous implementation |
+| --- | --- |
+| native | EDITOR_REOPEN: during the hover-open animation the panel was key but its first responder was the panel itself, not the editor. Focus arrived only after the animation |
+| rich | RICH_REOPEN: during the explicit-open animation the page reported scroll offset 0, an empty DOM selection and no focus; the web view was not first responder |
+
+### Follow-up: caret lost after reveal in notes with lists
+
+Manual review of build/reopen-final found that a reopened rich note kept its
+scroll offset but showed no caret, and the first physical key scrolled it to the
+top. The first GUI fixtures were paragraphs only and sampled no later than the
+end of the animation, so they could not see it.
+
+| Step | Evidence |
+| --- | --- |
+| Reproduced | A structured fixture (200 list items, code block, tasks) added to RICH_REOPEN failed on the unfixed code (build/reopen-fix/exp1/run.log): selection correct while expanding, then anchor and head at the first node of the document once visible, scroll offset unchanged |
+| Cause | Crepe list items capture `view.state.selection` at mount and re-dispatch it from one frame callback. The page was hidden, so that ran on the first visible frame with the selection captured before restoration: the document start |
+| Fix | `load` composes document, settled typing paragraph and selection on the `EditorState` before `updateState`, so list items mount under the final selection. One guarded frame callback restores non-text selections that Crepe's anchor/head replay flattens. No timer, polling, scroll lock or vendor patch |
+| JSDOM | 89 tests pass (2 added): frame callbacks are held as in a hidden page, every request made while the document mounts sees the restored selection, and running the held frames changes nothing for a caret, a backwards range, the trailing typing paragraph and a whole-document selection; an edit made before the frames is not overwritten by the guard. Both fail with the selection dispatched after the document |
+| Actual WebKit | RICH_REOPEN now reopens the structured note by hover and by menu, waits for the reveal and two rendered frames, then requires focus, matching DOM selection, on-screen caret, first responder, and a window-routed key inserting in place with unchanged scroll. Image Candidate: PASS twice (rich-candidate-2, rich-candidate-3); normal bundle: PASS (rich-app-1). rich-candidate-1 failed at the very first open with the panel not key, before any reopen step, and passed unchanged on both reruns: input-focus interference |
+| Native | EDITOR_REOPEN made equally strict (key panel, editable, insertion point inside the visible rectangle after reveal, window-routed key after the menu reopen inserting in place without scrolling). No native production change was needed. Image Candidate PASS twice, normal bundle PASS |
+| Other suites | Swift 223 tests in 32 suites, Python 26, shell 3 contracts: all pass |
+
+Bundles: build/reopen-fix/Scribbit Image Candidate.app and
+build/reopen-fix/Scribbit.app; logs in build/reopen-fix/. build/reopen-final and
+the running candidate were not touched.
+
+### Not established
+
+- What is on screen. The checks read editor state through public APIs while the
+  presenter is expanding; they do not capture displayed pixels, so the absence
+  of a WebKit repaint flash under the 35% content-opacity hold is by design and
+  inspection, not measurement.
+- Physical keyboard, IME, hover on a physical notch, and multi-display reopen.
+  Keys are app-local synthetic events. The follow-up fix has not been confirmed
+  on the real device with the real note.
+- A caret inside a code block (CodeMirror owns that selection) or a table cell
+  across reopen in the real shell. Source reading found no other Crepe view that
+  writes the selection at mount, but no GUI fixture places the caret there.
+- An image above the reading position reopened in the real shell. The reserved
+  image box is checked in real WebKit and the cache logic in JSDOM, but no GUI
+  fixture combines an image-bearing note with a deep scroll offset. The size
+  cache is lost if the web page is reloaded.
+- Source to Rich and Rich to Source do not map a caret between the two
+  representations; each editor returns to its own last place for unchanged bytes.
+
 ## Resumed image review — November 20, 2026
 
 | Check | Evidence |

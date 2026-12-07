@@ -8,7 +8,7 @@ import {
   serializerCtx,
 } from "@milkdown/kit/core";
 import { Fragment, Slice } from "@milkdown/kit/prose/model";
-import { Plugin, EditorState, TextSelection, NodeSelection } from "@milkdown/kit/prose/state";
+import { Plugin, EditorState, Selection, NodeSelection, TextSelection } from "@milkdown/kit/prose/state";
 import { undo, redo, undoDepth, redoDepth, closeHistory } from "@milkdown/kit/prose/history";
 import { $prose, $view } from "@milkdown/kit/utils";
 import { headingIdGenerator, textSchema, remarkLineBreak, imageSchema, insertImageInputRule } from "@milkdown/kit/preset/commonmark";
@@ -30,6 +30,10 @@ let crepe = null,
   pendingFlush = null,
   checkpointTimer = null;
 let imagesEnabled = false, imageCapabilities = {};
+// Managed sources are content hashes, so a measured size stays true for the
+// life of the page. Reusing it lets a reopened note lay out exactly as it was
+// before lazy images load again, which is what makes its scroll offset exact.
+const imageGeometry = new Map();
 let imageImport;
 // One bounded, immutable, page-local slice. Clipboard data is only a lookup
 // nonce, never authority for HTML paths, attributes or filesystem access.
@@ -214,17 +218,70 @@ function boundedDocumentJSON(document) {
   return doc;
 }
 const documentJSON = () => boundedDocumentJSON(view().state.doc);
-function replaceDocument(value) {
+function replaceDocument(value, position = null) {
   const v = view(),
     doc = v.state.schema.nodeFromJSON(value);
   doc.check();
-  v.updateState(
-    EditorState.create({
-      schema: v.state.schema,
-      doc,
-      plugins: v.state.plugins,
-    }),
-  );
+  let state = EditorState.create({
+    schema: v.state.schema,
+    doc,
+    plugins: v.state.plugins,
+  });
+  let selection = null;
+  if (position) {
+    // Settle Milkdown's appended typing-area paragraph and place the caret on
+    // the state before the view sees it. Crepe list items capture the view's
+    // selection when they mount and dispatch it again in a frame callback,
+    // which a hidden page runs only once it is shown. Mounting them under the
+    // final selection makes that late dispatch a no-op instead of a jump to
+    // the start of the document.
+    state = state.apply(state.tr.setMeta("addToHistory", false));
+    selection = placedSelection(state.doc, position.selection);
+    if (selection)
+      state = state.apply(
+        state.tr.setSelection(selection).setMeta("addToHistory", false),
+      );
+  }
+  v.updateState(state);
+  return selection;
+}
+function placedSelection(doc, json) {
+  if (!json) return null;
+  try {
+    return Selection.fromJSON(doc, json);
+  } catch {
+    // A place that no longer fits falls back to the nearest caret.
+    try {
+      const anchor = json.anchor ?? json.pos;
+      if (!Number.isSafeInteger(anchor)) return null;
+      return Selection.near(
+        doc.resolve(Math.max(0, Math.min(doc.content.size, anchor))),
+        -1,
+      );
+    } catch {
+      return null;
+    }
+  }
+}
+// The list items' late dispatch can only carry an anchor and a head, so it
+// turns a selected node or a whole-document selection into a text range. This
+// runs once in that same frame, after it, and puts the original selection back
+// when nothing but that conversion happened in between.
+function keepPlacedSelection(selection) {
+  if (!selection || selection instanceof TextSelection) return;
+  const v = view(),
+    doc = v.state.doc,
+    loaded = generation;
+  requestAnimationFrame(() => {
+    if (generation !== loaded || v.isDestroyed || v.state.doc !== doc) return;
+    const now = v.state.selection;
+    if (now.eq(selection)) return;
+    if (!now.eq(TextSelection.between(selection.$anchor, selection.$head)))
+      return;
+    v.dispatch(
+      v.state.tr.setSelection(selection).setMeta("addToHistory", false),
+    );
+  });
 }
 function lock(value) {
   locked = value;
@@ -384,17 +441,27 @@ function currentSnapshot(committed) {
         }`,
       );
   }
-  const selection =
-    view().state.selection.toJSON().type === "text"
-      ? { from: view().state.selection.from, to: view().state.selection.to }
-      : null;
   return {
     ...(unchanged ? {} : { source }),
     document,
     revision,
-    selection,
-    scroll: window.scrollY,
+    ...currentPosition(),
   };
+}
+// Where the user is: ProseMirror's own selection JSON (caret, range, node or
+// table cells, with direction) and the page offset. Both describe only this
+// exact document; native decides whether a later import may reuse them.
+const currentPosition = () => ({
+  selection: view().state.selection.toJSON(),
+  scroll: window.scrollY,
+});
+// Runs inside load, before native is told the document is ready and long before
+// the panel is shown: scrolling forces layout, so the first visible frame is
+// already in place. Never defer this to a frame callback, which a hidden page
+// does not run until it is on screen.
+function restoreScroll(position) {
+  const scroll = position?.scroll;
+  window.scrollTo(0, Number.isFinite(scroll) && scroll > 0 ? scroll : 0);
 }
 function completeFlush() {
   if (!pendingFlush || view().composing) return;
@@ -597,7 +664,7 @@ function setImagePreviews(previews) {
   window.dispatchEvent(new Event("scribbit-image-previews"));
 }
 function editorImageView(node) {
-  let current = node, offscreen = false, geometry = null;
+  let current = node, offscreen = false, geometry = imageGeometry.get(node.attrs.src) ?? null;
   const dom = document.createElement("span");
   dom.className = "scribbit-image-view";
   dom.contentEditable = "false";
@@ -630,6 +697,9 @@ function editorImageView(node) {
   dom.addEventListener("load",event=>{
     if(event.target.tagName==='IMG' && event.target.naturalWidth && event.target.naturalHeight) {
       geometry={width:event.target.naturalWidth,height:event.target.naturalHeight};
+      // Bounded: a page that somehow sees this many images starts over.
+      if(imageGeometry.size >= 4096)imageGeometry.clear();
+      imageGeometry.set(current.attrs.src,geometry);
       if(offscreen)releasePreview();
     }
   },true);
@@ -656,7 +726,7 @@ function editorImageView(node) {
   return {dom, ignoreMutation: () => true, stopEvent: event => event.type === "dragstart" || !!event.target.closest?.("button"),
     selectNode(){dom.classList.add("ProseMirror-selectednode");dom.draggable=false;},
     deselectNode(){dom.classList.remove("ProseMirror-selectednode");dom.draggable=false;},
-    update(next) { if (next.type.name !== "image") return false; if(next.attrs.src!==current.attrs.src)geometry=null; current = next; refresh(); return true; },
+    update(next) { if (next.type.name !== "image") return false; if(next.attrs.src!==current.attrs.src)geometry=imageGeometry.get(next.attrs.src) ?? null; current = next; refresh(); return true; },
     destroy() { observer?.disconnect(); window.removeEventListener("scribbit-image-previews", refresh); }};
 }
 function analyzeImages(source) {
@@ -726,34 +796,18 @@ window.scribbit = {
     lock(true);
     try {
       const doc = safeImport(payload.source);
-      replaceDocument(doc);
-      // Settle Milkdown's documented appended typing-area transaction before
-      // native establishes the committed tree. A later focus/selection event
+      // The document, Milkdown's settled typing area and the remembered
+      // selection reach the view as one state. A later focus/selection event
       // must not turn a read-only open into a synthetic source edit.
+      const placed = replaceDocument(doc, payload.position ?? {});
       const settledView = view();
       settledView.dispatch(settledView.state.tr.setMeta("addToHistory", false));
       revision = 0;
       readOnly = payload.readOnly;
-      if (payload.position?.selection) {
-        try {
-          const v = view(),
-            max = v.state.doc.content.size;
-          v.dispatch(
-            v.state.tr.setSelection(
-              TextSelection.create(
-                v.state.doc,
-                Math.max(0, Math.min(max, payload.position.selection.from)),
-                Math.max(0, Math.min(max, payload.position.selection.to)),
-              ),
-            ),
-          );
-        } catch {}
-      }
+      keepPlacedSelection(placed);
+      restoreScroll(payload.position);
       loading = false;
       lock(false);
-      requestAnimationFrame(() =>
-        window.scrollTo(0, payload.position?.scroll ?? 0),
-      );
       send("loaded", { accepted: true, revision, document: documentJSON() });
     } catch (error) {
       loading = false;
