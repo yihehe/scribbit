@@ -128,12 +128,14 @@ the trigger. A dwell callback rechecks both display availability and pointer
 position; a hover read rechecks eligibility again before showing; screen reconfiguration cancels pending dwell.
 
 Dialogs and the transient settings popup inhibit automatic close. The always-shown left-wing frog indicator uses the same contour and ignores mouse events;
-the same mouse monitor includes its contour in the hover target. It is removed
-when the editor opens. No NSStatusItem is allocated. Reopening the running app
+the same mouse monitor includes its contour in the hover target. While the
+editor is open the wing stays under the panel on that display with its frog
+hidden, and fades out on other displays; no wing window is ordered during a
+transition. No NSStatusItem is allocated. Reopening the running app
 through Finder/Spotlight reveals the surface as a non-hover alternative. The
 expanded gear and collapsed chevron are native accessible buttons;
 Command-comma uses the normal application menu.
-Display-change notifications reconstruct indicators and reposition a visible
+Display-change notifications reconcile indicators in place and reposition a visible
 editor without touching the current text.
 
 Hover-close retention is intentionally separate from the exact contour used by

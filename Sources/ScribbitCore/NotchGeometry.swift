@@ -81,6 +81,36 @@ public struct NotchGeometry: Equatable {
 
 }
 
+/// What one display's resting wing shows. Wing windows are never ordered or
+/// rebuilt during a transition: the wing on the note's display stays under the
+/// note panel as the fixed top anchor, and the panel's own silhouette covers it.
+public enum RestingWing: Equatable {
+    public enum Note { case closed, arriving, covering }
+    /// Wing and frog.
+    case resting
+    /// Under the note panel: wing kept, frog hidden so collapse can fade it in.
+    case covered
+    /// The note is open on another display.
+    case hidden
+    public static func state(note: Note, hostsNote: Bool) -> RestingWing {
+        switch note {
+        case .closed: return .resting
+        // The opaque panel hides the frog on its first frame; hiding it here
+        // would blank it a frame early.
+        case .arriving: return hostsNote ? .resting : .hidden
+        case .covering: return hostsNote ? .covered : .hidden
+        }
+    }
+    /// The frog's fade back in after collapse, on the transition clock so the
+    /// Animation speed setting scales it like the rest of the motion. Reduce
+    /// Motion keeps it fixed, like the presenter's fixed Reduce Motion fade.
+    public static func fadeDuration(animationSpeed: Double, reduceMotion: Bool) -> Double {
+        reduceMotion ? 0.12 : AnimationSpeed.duration(0.12, rate: animationSpeed)
+    }
+    public var windowAlpha: CGFloat { self == .hidden ? 0 : 1 }
+    public var frogAlpha: CGFloat { self == .resting ? 1 : 0 }
+}
+
 /// One dwell per entry; closing while still over the notch cannot reopen it.
 public struct HoverGate {
     public private(set) var target: Int?

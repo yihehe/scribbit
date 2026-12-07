@@ -149,3 +149,68 @@ final class NotchGeometryTests {
     }
 
 }
+
+final class RestingWingTests {
+    @Test func testWingStaysUnderTheNoteAndOnlyTheFrogChanges() {
+        expectEqual(RestingWing.state(note: .closed, hostsNote: true), .resting)
+        expectEqual(RestingWing.state(note: .closed, hostsNote: false), .resting)
+        // Opening must not blank the frog before the panel's first frame covers it.
+        expectEqual(RestingWing.state(note: .arriving, hostsNote: true), .resting)
+        expectEqual(RestingWing.state(note: .covering, hostsNote: true), .covered)
+        expectEqual(RestingWing.state(note: .arriving, hostsNote: false), .hidden)
+        expectEqual(RestingWing.state(note: .covering, hostsNote: false), .hidden)
+        // The wing on the note's display is never hidden: it is the top anchor.
+        expectEqual(RestingWing.covered.windowAlpha, 1)
+        expectEqual(RestingWing.covered.frogAlpha, 0)
+        expectEqual(RestingWing.resting.frogAlpha, 1)
+        expectEqual(RestingWing.hidden.windowAlpha, 0)
+    }
+
+    @Test func testFrogFadeFollowsAnimationSpeed() {
+        expectEqual(RestingWing.fadeDuration(animationSpeed: 1, reduceMotion: false), 0.12)
+        expectEqual(RestingWing.fadeDuration(animationSpeed: 0.5, reduceMotion: false), 0.24)
+        expectEqual(RestingWing.fadeDuration(animationSpeed: 2, reduceMotion: false), 0.06)
+        // Out-of-range rates clamp like the rest of the transition clock.
+        expectEqual(RestingWing.fadeDuration(animationSpeed: 10, reduceMotion: false), 0.06)
+        // Reduce Motion keeps its fixed fade at every speed.
+        expectEqual(RestingWing.fadeDuration(animationSpeed: 0.5, reduceMotion: true), 0.12)
+        expectEqual(RestingWing.fadeDuration(animationSpeed: 2, reduceMotion: true), 0.12)
+    }
+
+    /// The wing window waits under the animated panel, so every sampled
+    /// silhouette must cover the frog and stay attached to the same top edge.
+    /// Mirrors NotchPresenter.transition's offset-follows-width-spring rule.
+    @Test func testEveryTransitionFrameCoversTheRestingFrogAndTopEdge() {
+        let displays: [(CGRect, CGFloat, CGFloat)] = [
+            (CGRect(x: 0, y: 0, width: 1800, height: 1169), 220, 38),
+            (CGRect(x: 0, y: 0, width: 1512, height: 982), 185, 32),
+            (CGRect(x: 1800, y: 100, width: 1920, height: 1080), 0, 0)]
+        for (screen, camera, inset) in displays {
+            for height in [NoteHeight.range.lowerBound, NoteHeight.defaultValue, NoteHeight.range.upperBound] {
+                let g = NotchGeometry(screen: screen, cameraWidth: camera, topInset: inset, noteHeight: height)
+                let frame = g.panelFrame()
+                let frog = g.indicatorIcon.offsetBy(dx: -frame.minX, dy: -frame.minY)
+                let wing = g.indicator.offsetBy(dx: -frame.minX, dy: -frame.minY)
+                let rest = g.restingSize(showsWing: true), restOffset = g.restingOffset(showsWing: true)
+                for opening in [true, false] {
+                    let from = opening ? rest : g.expandedSize, to = opening ? g.expandedSize : rest
+                    let startOffset: CGFloat = opening ? restOffset : 0, endOffset: CGFloat = opening ? 0 : restOffset
+                    let plan = NotchMotion.Plan(from: from, to: to)
+                    let axis = NotchMotion.Axis(start: from.width, end: to.width, horizontal: true)
+                    for (size, fraction) in zip(plan.sizes, plan.keyTimes) {
+                        let progress = CGFloat(fraction == 1 ? 1 : axis.fraction(at: fraction * plan.duration))
+                        var shift = CGAffineTransform(translationX: startOffset + (endOffset - startOffset) * progress, y: 0)
+                        let path = NotchContour.path(size: size, in: frame.size).copy(using: &shift)!
+                        let box = path.boundingBoxOfPath
+                        expectEqual(box.maxY, frame.height)
+                        #expect(box.minX <= wing.minX + 0.001 && box.maxX >= wing.maxX - 0.001 && box.minY <= wing.minY + 0.001)
+                        for corner in [CGPoint(x: frog.minX, y: frog.minY), CGPoint(x: frog.maxX, y: frog.minY),
+                                       CGPoint(x: frog.minX, y: frog.maxY), CGPoint(x: frog.maxX, y: frog.maxY)] {
+                            #expect(path.contains(corner))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
