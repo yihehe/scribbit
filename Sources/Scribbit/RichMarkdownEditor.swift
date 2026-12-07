@@ -147,19 +147,22 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
     let imagesEnabled: Bool
     init(imagesEnabled: Bool = ImageFeaturePolicy.enabled) { self.imagesEnabled = imagesEnabled; super.init() }
     @Published private(set) var importingImage = false
-    var imageFolderGrant: ((URL, Bool, Bool) async throws -> ImageFolderAuthorization.Lease?)?
-    var imageChooser: (() async -> ImageFolderAuthorization.Lease?)?
+    var imageChooser: (() async -> URL?)?
     var imageDescription: ((String) async -> String?)?
     var imageSaveFirst: (() async -> Void)?
     private let imageWorker = ImageAssetWorker()
     private var imageTask: Task<Void, Never>?
-    private var imagePermissionTask: Task<Void,Never>?
-    private var imagePermissionRequest: UUID?
     private var imageDescriptionRequest: UUID?
     private enum ImageRequestPhase { case preflight, bytes, importing, published }
     private var imageRequest: (id: String, generation: String, phase: ImageRequestPhase)?
-    private var imageLease: ImageFolderAuthorization.Lease?
-    private var publishedImage: (reference:ManagedImageReference,id:String,generation:String,lease:ImageFolderAuthorization.Lease)?
+    /// Images live in the note's own folder. Scribbit is not sandboxed, so
+    /// no separate folder grant is needed; ImageAssetDirectory still confines
+    /// every access to that folder's managed `.assets` root.
+    private var imageFolder: URL? { noteURL.map(Self.imageFolder(of:)) }
+    /// ImageAssetDirectory refuses symlinked components, so hand it the real
+    /// folder path (a note under /tmp lives in /private/tmp).
+    static func imageFolder(of note: URL) -> URL { ImageAssetDirectory.resolvedFolder(note.deletingLastPathComponent()) }
+    private var publishedImage: (reference:ManagedImageReference,id:String,generation:String,folder:URL)?
     private var imageAliases: [String: ManagedImageReference] = [:]
     private var noteURL: URL?
     @Published private(set) var active = false
@@ -265,9 +268,8 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
                 let references = try await analyzeImageReferences(clean)
                 guard generation == currentGeneration else { return }
                 imageAliases = try Self.imageAliases(references)
-                if let url, !references.isEmpty { imageLease = try? await imageFolderGrant?(url, false, false) }
-                guard generation == currentGeneration else { return }
-                previews = await imagePreviews.configure(references: Set(imageAliases.values), lease: imageLease, aliases: imageAliases)
+                let folder = references.isEmpty ? nil : url.map(Self.imageFolder(of:))
+                previews = await imagePreviews.configure(references: Set(imageAliases.values), folder: folder, aliases: imageAliases)
                 guard generation == currentGeneration else { return }
             }
             let accepted: Bool = await withCheckedContinuation { continuation in
@@ -355,7 +357,7 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
     func invalidate() {
         cancelNativeImageImport()
         cancelImageAuxiliary()
-        imageLease = nil; noteURL = nil; imageAliases.removeAll()
+        noteURL = nil; imageAliases.removeAll()
         imagePreviews.invalidate()
         let previousGeneration = generation
         timer?.cancel(); timer = nil
@@ -394,7 +396,7 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
             self.publishedImage=nil
             self.imageTask=Task {
                 switch result {
-                case .success: await self.finishImage(published.reference,id:published.id,expected:published.generation,lease:published.lease)
+                case .success: await self.finishImage(published.reference,id:published.id,expected:published.generation,folder:published.folder)
                 case .failure: await self.imageFailure("Cannot resume image insertion. Cancel or repeat insertion.",id:published.id,expected:published.generation)
                 }
             }
@@ -416,7 +418,7 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
                     var previews: [String:String] = [:]
                     if imagesEnabled {
                         imageAliases = try Self.imageAliases(document: mirror)
-                        previews = await imagePreviews.configure(references: Set(imageAliases.values), lease: imageLease, aliases: imageAliases)
+                        previews = await imagePreviews.configure(references: Set(imageAliases.values), folder: imageFolder, aliases: imageAliases)
                         guard generation == restorationGeneration, restoreRequest == request else { return }
                     }
                     timer?.cancel()
@@ -475,7 +477,7 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
         case "imageBytes": receiveImageBytes(body)
         case "imageCancel":
             if body["id"] as? String == imageRequest?.id { cancelNativeImageImport() }
-        case "imagePermission": authorizeImages()
+        case "imageRetry": retryImagePreviews()
         case "loaded":
             guard loadWaiter != nil else { return }
             timer?.cancel(); timer = nil
@@ -659,28 +661,22 @@ extension RichMarkdownEditor {
         _ = try Self.imageAliases(result)
         return result
     }
-    /// The placeholder Retry button reuses a still-valid grant and prompts only
-    /// when none resolves; previews are then rebuilt so files are checked afresh.
-    func authorizeImages() {
-        guard imagesEnabled, active, !importingImage, !readOnly, !needsRecovery, imagePermissionRequest == nil, imageDescriptionRequest == nil else { return }
-        let expected=generation, request=UUID()
-        imagePermissionRequest=request
-        imagePermissionTask=Task { [weak self] in
-            guard let self, generation == expected, imagePermissionRequest == request, active, !needsRecovery, !Task.isCancelled else { return }
-            defer { if imagePermissionRequest == request { imagePermissionRequest=nil;imagePermissionTask=nil } }
-            guard let url=noteURL else { await imageSaveFirst?(); return }
-            do {
-                let lease=try await imageFolderGrant?(url,true,false)
-                guard generation == expected, active, imagePermissionRequest == request, !Task.isCancelled else { return }
-                imageLease=lease
-                let previews=await imagePreviews.configure(references:Set(imageAliases.values),lease:lease,aliases:imageAliases)
-                guard generation == expected, imagePermissionRequest == request, !Task.isCancelled else { return }
-                _=try await imageJS("window.scribbit.imagePreviews(payload)",payload:["generation":expected,"previews":previews])
-            } catch { if generation == expected { failed(error.localizedDescription) } }
+    /// The placeholder Retry button rebuilds previews so files restored on disk
+    /// since the note opened are checked afresh. It never prompts.
+    func retryImagePreviews() {
+        guard imagesEnabled, active, !importingImage, !needsRecovery else { return }
+        let expected=generation
+        Task { [weak self] in
+            guard let self, generation == expected, active, !needsRecovery else { return }
+            guard let folder=imageFolder else { await imageSaveFirst?(); return }
+            let previews=await imagePreviews.configure(references:Set(imageAliases.values),folder:folder,aliases:imageAliases)
+            guard generation == expected else { return }
+            do { _=try await imageJS("window.scribbit.imagePreviews(payload)",payload:["generation":expected,"previews":previews]) }
+            catch { if generation == expected { failed(error.localizedDescription) } }
         }
     }
     func chooseImage() {
-        guard imagesEnabled, active, !readOnly, !needsRecovery, imagePermissionRequest == nil, imageDescriptionRequest == nil else { failed("Finish the current image action or switch to supported editable rich Markdown."); return }
+        guard imagesEnabled, active, !readOnly, !needsRecovery, imageDescriptionRequest == nil else { failed("Finish the current image action or switch to supported editable rich Markdown."); return }
         web.evaluateJavaScript("window.scribbit.beginImageImport()", completionHandler: nil)
     }
     func cancelImageImport() {
@@ -692,7 +688,7 @@ extension RichMarkdownEditor {
         _ = try? await imageJS("return window.scribbit.cancelImageImport()")
     }
     private func cancelImageAuxiliary() {
-        imagePermissionTask?.cancel();imagePermissionTask=nil;imagePermissionRequest=nil;imageDescriptionRequest=nil
+        imageDescriptionRequest=nil
     }
     private func cancelNativeImageImport() {
         imageTask?.cancel(); imageTask = nil; imageRequest = nil; publishedImage=nil; importingImage = false
@@ -709,7 +705,7 @@ extension RichMarkdownEditor {
         func reject(_ message:String) {
             Task { _ = try? await imageJS("return window.scribbit.imageFailed(payload)",payload:["id":id,"generation":expected,"message":message]) }
         }
-        guard imagesEnabled, active, !readOnly, !needsRecovery, imagePermissionRequest == nil, imageDescriptionRequest == nil else {
+        guard imagesEnabled, active, !readOnly, !needsRecovery, imageDescriptionRequest == nil else {
             reject("Finish the current editor operation, then repeat image insertion. Nothing was changed."); return
         }
         guard !importingImage else {
@@ -735,20 +731,13 @@ extension RichMarkdownEditor {
                 return
             }
             do {
-                guard let lease = try await imageFolderGrant?(url,origin != "sameNote",false) else {
-                    await imageFailure(origin == "sameNote"
-                        ? "Authorize this note's image folder, then copy and paste the image again. Nothing was inserted."
-                        : "Image folder access was not granted, so the image was not inserted. Text and selection are unchanged.",id:id,expected:expected); return
-                }
-                guard imageRequest?.id == id, generation == expected, !Task.isCancelled else { return }
-                imageLease = lease
-                defer { withExtendedLifetime(lease) {} }
+                let folder = Self.imageFolder(of: url)
                 if origin == "sameNote" {
                     let references=try Self.sameNoteClipboardReferences(body["references"])
-                    let verified=try await imageWorker.inventory(references,authorizedParent:lease.url)
+                    let verified=try await imageWorker.inventory(references,authorizedParent:folder)
                     guard imageRequest?.id == id, generation == expected, !Task.isCancelled else { return }
-                    guard verified.allAvailable else { throw RichMarkdownPolicy.failure("Copied images are missing, unauthorized or exceed the copy limit. Authorize or restore them, then copy again. Nothing was inserted.") }
-                    let previews=imagePreviews.update(references:Set(imageAliases.values).union(references),lease:lease,aliases:imageAliases)
+                    guard verified.allAvailable else { throw RichMarkdownPolicy.failure("Copied images are missing or exceed the copy limit. Restore them, then copy again. Nothing was inserted.") }
+                    let previews=imagePreviews.update(references:Set(imageAliases.values).union(references),folder:folder,aliases:imageAliases)
                     let inserted=try await imageJS("return window.scribbit.imageComplete(payload)",payload:["id":id,"generation":expected,"previews":previews]) as? Bool == true
                     if generation == expected, imageRequest?.id == id {
                         cancelNativeImageImport()
@@ -756,7 +745,7 @@ extension RichMarkdownEditor {
                     }
                     return
                 }
-                let preflight=try await imageWorker.inventory(Set(imageAliases.values),authorizedParent:lease.url)
+                let preflight=try await imageWorker.inventory(Set(imageAliases.values),authorizedParent:folder)
                 guard imageRequest?.id == id, generation == expected, !Task.isCancelled else { return }
                 guard preflight.canAttemptImport else { throw ImageAssetError.importQuota }
                 if origin == "paste" {
@@ -766,13 +755,12 @@ extension RichMarkdownEditor {
                     guard let input = await imageChooser?() else {
                         await imageFailure("Image selection cancelled. Nothing was inserted.",id:id,expected:expected); return
                     }
-                    defer { withExtendedLifetime(input) {} }
                     guard imageRequest?.id == id, generation == expected, !Task.isCancelled else { return }
                     imageRequest = (id,expected,.importing)
                     let references = Set(imageAliases.values)
                     let root = try ManagedImageReference.root(forNoteStem:url.deletingPathExtension().lastPathComponent)
-                    let reference = try await imageWorker.importImageFile(input.url, root:root,references:references,authorizedParent:lease.url)
-                    await finishImage(reference,id:id,expected:expected,lease:lease)
+                    let reference = try await imageWorker.importImageFile(input, root:root,references:references,authorizedParent:folder)
+                    await finishImage(reference,id:id,expected:expected,folder:folder)
                 }
             } catch { await imageFailure(error.localizedDescription,id:id,expected:expected) }
         }
@@ -780,7 +768,7 @@ extension RichMarkdownEditor {
     /// The retained clipboard Slice may hold images cut or deleted from the
     /// note since copying, so membership in the current document is not
     /// required. Authority is the managed-reference format plus the inventory's
-    /// hash/PNG verification under this note's existing folder grant.
+    /// hash/PNG verification inside this note's folder.
     static func sameNoteClipboardReferences(_ value:Any?) throws -> Set<ManagedImageReference> {
         guard let sources=value as? [String], !sources.isEmpty, sources.count <= ImageAssetLimits.referencedCount else {
             throw RichMarkdownPolicy.failure("Invalid same-note image clipboard inventory.")
@@ -789,34 +777,34 @@ extension RichMarkdownEditor {
     }
     private func receiveImageBytes(_ body: [String:Any]) {
         guard imagesEnabled, active, let id = body["id"] as? String,
-              imageRequest?.id == id, imageRequest?.phase == .bytes, let lease = imageLease, let url = noteURL else { return }
+              imageRequest?.id == id, imageRequest?.phase == .bytes, let url = noteURL else { return }
+        let folder = Self.imageFolder(of: url)
         let expected = generation
         imageRequest = (id,expected,.importing) // one-shot, before any allocation/work
         imageTask = Task { [weak self] in
             guard let self, generation == expected, imageRequest?.id == id, active, !Task.isCancelled else { return }
             do {
-                defer { withExtendedLifetime(lease) {} }
                 let input = try ImagePastePayload.validate(body)
                 let document = try RichMarkdownPolicy.validateJSON(body["document"] ?? NSNull(),imagesEnabled:true)
                 imageAliases = try Self.imageAliases(document:document)
                 let references = Set(imageAliases.values)
                 let root = try ManagedImageReference.root(forNoteStem:url.deletingPathExtension().lastPathComponent)
-                let reference = try await imageWorker.importImageBase64(input.encoded,declaredSize:input.size,root:root,references:references,authorizedParent:lease.url)
-                await finishImage(reference,id:id,expected:expected,lease:lease)
+                let reference = try await imageWorker.importImageBase64(input.encoded,declaredSize:input.size,root:root,references:references,authorizedParent:folder)
+                await finishImage(reference,id:id,expected:expected,folder:folder)
             } catch { await imageFailure(error.localizedDescription,id:id,expected:expected) }
         }
     }
-    private func finishImage(_ reference: ManagedImageReference,id:String,expected:String,lease:ImageFolderAuthorization.Lease) async {
+    private func finishImage(_ reference: ManagedImageReference,id:String,expected:String,folder:URL) async {
         guard imageRequest?.id == id, generation == expected, !Task.isCancelled, active else { return }
         // Native settlement briefly locks the view. A rejected Save/Close while
         // importing must not cancel the import merely because chrome is busy.
         if readOnly {
             imageRequest=(id,expected,.published)
-            publishedImage=(reference,id,expected,lease)
+            publishedImage=(reference,id,expected,folder)
             return
         }
         imageAliases[reference.source] = reference
-        let previews = imagePreviews.update(references:Set(imageAliases.values),lease:lease,aliases:imageAliases)
+        let previews = imagePreviews.update(references:Set(imageAliases.values),folder:folder,aliases:imageAliases)
         guard imageRequest?.id == id, generation == expected, !Task.isCancelled else { return }
         do {
             let inserted = try await imageJS("return window.scribbit.imageComplete(payload)",payload:[
@@ -828,7 +816,7 @@ extension RichMarkdownEditor {
         } catch { await imageFailure(error.localizedDescription,id:id,expected:expected) }
     }
     func describeSelectedImage() async {
-        guard imagesEnabled, active, !importingImage, !readOnly, !needsRecovery, imageDescriptionRequest == nil, imagePermissionRequest == nil else { failed("Finish or cancel the current image action first."); return }
+        guard imagesEnabled, active, !importingImage, !readOnly, !needsRecovery, imageDescriptionRequest == nil else { failed("Finish or cancel the current image action first."); return }
         let expected = generation, request=UUID()
         imageDescriptionRequest=request
         defer { if imageDescriptionRequest == request { imageDescriptionRequest=nil } }
@@ -862,12 +850,7 @@ extension RichMarkdownEditor {
         guard !references.isEmpty else { return false }
         guard references.count <= ImageAssetLimits.referencedCount else {throw ImageAssetError.copyQuota}
         guard destination.pathExtension.lowercased() == "md" else { throw RichMarkdownPolicy.failure("Save an image-bearing copy as a new .md file.") }
-        guard let sourceLease = try await imageFolderGrant?(origin,true,false),
-              let destinationLease = try await imageFolderGrant?(destination,true,false) else {
-            throw RichMarkdownPolicy.failure("Portable image copy needs both parent-folder grants. No new note was written.")
-        }
-        defer { withExtendedLifetime((sourceLease,destinationLease)) {} }
-        try await imageWorker.copyNote(source, references:references,sourceParent:sourceLease.url,destination:destination)
+        try await imageWorker.copyNote(source, references:references,sourceParent:Self.imageFolder(of: origin),destination:destination)
         return true
     }
 }

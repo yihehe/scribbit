@@ -21,30 +21,35 @@ fetched: the toolbar change landed as 41c64fa, with a tree identical to baseline
 | --- | --- |
 | Choose Image | ⇧⌘I, listed under settings → Keyboard Shortcuts; select one static PNG/JPEG/TIFF, normalized to immutable PNG without downsampling |
 | Raw image paste | Only the File supplied by the paste event; preflight before encoding, separate bounded one-shot base64 message, native revalidation and worker-side decoding |
-| Opening a note | With no resolvable folder grant: a note that already references managed images asks for its folder and does not open if declined; any other note chosen with Choose File or New File is offered the grant once per session, and declining just defers to insertion time. Granting stores a bookmark only; the .assets folder is created by the first image |
-| Declined at insertion | Paste or Choose Image asks for the folder; declining rejects the insertion without changing text or selection |
+| Opening a note | No folder prompt. Images are read from and written to `<note stem>.assets` beside the note; Scribbit is not sandboxed, so no separate folder grant exists. The .assets folder is created by the first image. Settings shows the folder name under Note file |
 | Untitled note | Clear pending File/bytes, offer Save As, then require repeating insertion; no busy gate held across nested Save As |
 | Source / .txt / code-block target | Explain the rich-Markdown/context requirement; no implicit conversion or content replacement |
 | Description | Native camera-parented sheet edits alt text only; title remains independent; stale selection/revision refused |
-| Existing managed image | Strict relative reference and native folder authority; authorized capability preview or accessible unavailable placeholder with Authorize/Retry |
+| Existing managed image | Strict relative reference and native folder authority; capability preview or accessible unavailable placeholder with Retry, which re-checks the files on disk |
 | Unsupported URL / reference-style image / opaque HTML | Source fallback, never a remote fetch; portable copy refuses untrustworthy analysis, including CSS/media resources rather than calling them image-free |
 | Pending import | Decoration outside canonical document, mapped original target and content revalidation; selection movement does not retarget it |
 | Cancellation / history | Explicit Cancel/Escape, Undo while pending, target change, mode/reset/teardown cancel; successful insertion is one Undo/Redo step |
 | Save / close / copy while pending | Immediate visible finish-or-cancel error, not a hung continuation, auto-close or silent draft loss |
 | Missing existing asset | Preserve reference and permit ordinary text saving and new imports; portable copy refuses to silently omit it |
-| Cut / copy-delete-paste | Cut copies through the retained same-note Slice, then deletes; pasting it back (or after deleting a copied image) succeeds once native verifies the file under the existing grant |
-| Save a Copy | Only notes containing a literal 64-hex managed hash take the portable path; all others keep the ordinary copy. Portable path analyzes CURRENT source with bounded Markdown AST, including Source mode, up to the 1 MiB rich bound; both parent grants; at most 50 verified refs / 256 MiB, assets first, new note last, no overwrite for image-bearing copies |
+| Cut / copy-delete-paste | Cut copies through the retained same-note Slice, then deletes; pasting it back (or after deleting a copied image) succeeds once native verifies the file in the note's folder |
+| Save a Copy | Only notes containing a literal 64-hex managed hash take the portable path; all others keep the ordinary copy. Portable path analyzes CURRENT source with bounded Markdown AST, including Source mode, up to the 1 MiB rich bound; at most 50 verified refs / 256 MiB, assets first, new note last, no overwrite for image-bearing copies |
 | Rename / copy filename | Existing relative sidecar roots are retained, not derived from the new note stem |
-| Reset / Undo / removal / failed save | Forget owned permission settings or remove references only; never delete published image files |
+| Reset / Undo / removal / failed save | Remove references only; Reset also clears image-folder bookmarks left by older builds; never delete published image files |
 
 The separate candidate uses the existing **RAM preferences and no-login** launch
-path and its own bundle ID, com.stephenhe.Scribbit.candidate.images. Directory
-bookmarks in this evaluation candidate are RAM-only, just like its note bookmark.
-A normal future-enabled build would use the existing persistent settings store;
-this candidate does not modify production settings. A grant that no longer
-resolves is renewed through the placeholder Retry or the next insertion prompt,
-and the newest bookmark is tried first so a renewed grant supersedes a revoked
-one. Cancelling a picker keeps the draft and original selection.
+path and its own bundle ID, com.stephenhe.Scribbit.candidate.images. Its note
+bookmark is RAM-only; a normal future-enabled build would use the existing
+persistent settings store. Cancelling a picker keeps the draft and original
+selection.
+
+Folder access (December 7 amendment): the original design required an explicit
+parent-folder grant, the rule a sandboxed app must follow. Scribbit is not
+sandboxed, so that step only added prompts. It was removed: native code uses the
+note's realpath-resolved folder directly. The containment rules below are
+unchanged; they protect against unsafe files, not missing permission. macOS may
+still show its own one-time privacy prompt for protected locations such as
+Documents, Desktop or iCloud Drive. Sandboxed distribution would need a grant
+again.
 
 ## Ownership and publication flow
 
@@ -52,7 +57,7 @@ one. Cancelling a picker keeps the draft and original selection.
 flowchart TD
     U[Paste File or Choose Image] --> P[Public plugin pending target and decoration]
     P --> B[Nonce origin request and note-generation bridge checks]
-    B --> G[Explicit parent-folder grant and balanced native lease]
+    B --> G[Note's realpath-resolved folder]
     G --> W[Serial asset worker validates bounds and ImageIO raster]
     W --> I[Private stage fsync and exclusive link publication]
     I --> V[Hash and directory identity verification]
@@ -77,12 +82,12 @@ serialization roundtrip BEFORE mutation, so they cannot strand an unsaveable
 image draft. Ordinary typing does not serialize on every keystroke.
 Existing parity checks and exact unchanged-tree/original-byte authority remain.
 
-Folder bookmarks are independent of the selected note bookmark, kept one per
-folder (renewal replaces, stale ones are dropped, at most 32), and compared by
-symlink-resolved path. For import and same-note paste the page supplies the
+The image folder is the note's own folder, resolved with realpath(3) because the
+no-follow walker refuses symlinked components such as /tmp. For import and
+same-note paste the page supplies the
 reference set (document JSON or clipboard inventory); native bounds every entry
 to the managed-reference format and verifies hash/PNG bytes in a sibling
-.assets folder under an existing grant. Preview URLs contain opaque generation-bound IDs, never paths. Stored
+.assets folder of that note. Preview URLs contain opaque generation-bound IDs, never paths. Stored
 src remains relative; clipboard and canonical snapshots never contain capability
 URLs. Plain-text image copy uses alt text; cross-app image transfer is not
 promised. Image context menus and drag starts are suppressed through public DOM
@@ -94,10 +99,10 @@ Same-live-note image copies retain one bounded immutable ProseMirror Slice in
 page RAM, keyed by a 256-bit random clipboard nonce plus current generation.
 Custom MIME or HTML nonce hints select that retained Slice; pasted image HTML
 and its paths are never insertion authority. Native revalidates the
-managed-reference format and actual hash/PNG bytes under an already existing folder
-grant before one mapped transaction. Membership in the current document is not
+managed-reference format and actual hash/PNG bytes in the note's folder before
+one mapped transaction. Membership in the current document is not
 required, so cut-and-paste and copy-delete-paste work. Stale/cross-note,
-unavailable or unauthorized copies fail atomically. Copying adjacent supported formatted text
+unavailable copies fail atomically. Copying adjacent supported formatted text
 with the images is included. Load/clear/recovery drops the retained Slice.
 
 The dedicated WKURLSchemeHandler is separate from bundled resources. CSP permits
@@ -106,9 +111,8 @@ sources, connections, frames and external navigation. Capabilities rotate on
 page/note recovery/reset/teardown. Within one note generation they are additive:
 an image deleted before another import keeps its preview, so Undo restores it
 rather than a placeholder. Only non-current references are evicted, at the 50
-cap. The placeholder Retry button reuses a valid grant and prompts only if none
-resolves. There is no separate Authorize command: opening, insertion and Retry
-prompt when needed.
+cap. The placeholder Retry button rebuilds previews so restored files appear;
+it never prompts.
 
 Thumbnails are lazy and at most 1600 pixels per edge. An IntersectionObserver
 releases offscreen image DOM/src after intrinsic geometry is known, preserving

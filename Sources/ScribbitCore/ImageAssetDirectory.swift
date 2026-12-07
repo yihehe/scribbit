@@ -12,8 +12,8 @@ struct ImageAssetIO {
 }
 
 /// Owns a directory FD opened component-by-component without following symlinks.
-/// The caller must hold a separate security-scoped DIRECTORY grant for this
-/// parent for the entire lifetime. A note-file bookmark does not authorize it.
+/// The parent is the note's own folder, passed already symlink-resolved.
+/// Scribbit is not sandboxed, so no separate folder grant is involved.
 /// This type does no bookmark lookup, no recursive enumeration and no deletion
 /// except its own private unpublished staging file. Use from one serial worker.
 public final class ImageAssetDirectory {
@@ -21,17 +21,27 @@ public final class ImageAssetDirectory {
     private let location: URL
     private let io: ImageAssetIO
     public convenience init(authorizedParent url: URL) throws {try self.init(authorizedParent:url,io:.live)}
+    /// The real path of a note's folder, as this walker needs it: every
+    /// component resolved, including /tmp -> /private/tmp. URL's
+    /// resolvingSymlinksInPath strips /private again, which would leave the
+    /// /tmp symlink for openParent to refuse. Falls back to the standardized
+    /// URL when the folder cannot be resolved; opening it then fails safely.
+    public static func resolvedFolder(_ url: URL) -> URL {
+        guard url.isFileURL, let real = realpath(url.path, nil) else { return url.standardizedFileURL }
+        defer { free(real) }
+        return URL(fileURLWithPath: String(cString: real), isDirectory: true)
+    }
     init(authorizedParent url:URL,io:ImageAssetIO) throws {
         parent=try Self.openParent(url);location=url;self.io=io
     }
     private static func openParent(_ url: URL) throws -> Int32 {
-        guard url.isFileURL, url.path.hasPrefix("/"), url.query == nil, url.fragment == nil else { throw ImageAssetError.invalidGrant }
+        guard url.isFileURL, url.path.hasPrefix("/"), url.query == nil, url.fragment == nil else { throw ImageAssetError.invalidFolder }
         let components = url.path.split(separator: "/", omittingEmptySubsequences: true)
         var fd = Darwin.open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard fd >= 0 else { throw ImageAssetError.io(errno) }
         do {
             for component in components {
-                guard component != ".", component != ".." else { throw ImageAssetError.invalidGrant }
+                guard component != ".", component != ".." else { throw ImageAssetError.invalidFolder }
                 let next = openat(fd, String(component), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
                 guard next >= 0 else { throw ImageAssetError.unsafeFile }
                 Darwin.close(fd); fd = next

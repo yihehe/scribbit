@@ -1,5 +1,35 @@
 # Validation record
 
+## Image folder grant removed — December 7, 2026
+
+Scribbit no longer asks the user to authorize a note's folder before storing or
+showing images. Scribbit is not sandboxed, so the grant was a prompt the app
+imposed on itself, not one macOS required. Images are stored in the note's
+own `<stem>.assets` folder. The folder path is resolved with `realpath`, so
+notes in symlinked folders such as /tmp still work. The missing-image control
+now reads Retry image and never prompts. Settings shows which folder images are
+saved in. The stored `imageFolderBookmarks` value is retired and is cleared by
+Reset. The protections did not change: a no-follow folder walker, hash-verified
+reads, exclusive publication and capability-scoped previews.
+
+| Check | Evidence |
+| --- | --- |
+| Swift/native/filesystem | 230 tests in 33 suites pass. The grant tests were removed along with `ImageFolderAuthorization.swift`. New `resolvedFolderLetsSymlinkedNoteFoldersStoreImages` covers notes in symlinked folders. Preview handler tests use the folder capability |
+| Web editor | Bundle rebuilt; 89 JS tests pass. The only bundle change is the Retry image control |
+| Offline CI / shell | 26 Python tests and three shell runner contracts pass; `git diff --check` clean |
+| Signed build | `Scripts/build-app.sh` produced build/Scribbit.app |
+| Native GUI | Full native suite PASS (17 markers) |
+| Actual WebKit, real controller | Full rich suite PASS (25 markers), including import, disk, copy, conflict, CSP, missing, recovery, history, same-note and text clipboard, source copy and denied file access image checks, all without a grant |
+
+Logs: build/smoke-native/ and build/smoke-rich/. No real notes, preferences or
+clipboard were read.
+
+### Not established
+
+Whether macOS shows its own privacy prompt the first time an image is stored
+in a protected location such as Documents, Desktop or iCloud Drive was not
+tested.
+
 ## Settings popover cleanup — December 7, 2026
 
 The settings popover drops Done, Save Now, Save a Copy, the image buttons and

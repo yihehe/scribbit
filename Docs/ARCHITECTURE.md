@@ -194,8 +194,9 @@ shows that menu, but AppKit routes key equivalents through it, so every item nee
 a shortcut; clickable actions belong in the settings popup. The popup keeps only
 Choose File and New File (Save As for an untitled note) as file actions. Closing,
 saving and the image Choose (⇧⌘I) and Description (⌥⌘I) actions are keyboard
-shortcuts; image folder authorization comes from the open-time, insertion-time and
-placeholder Retry prompts; Save a Copy remains in the save-error recovery bar. The
+shortcuts; images need no folder prompt, and in image builds the popup names the
+note's `.assets` folder under Note file; Save a Copy remains in the save-error
+recovery bar. The
 popup's Keyboard Shortcuts page, which replaces the settings page inside the same
 popover with a back button, is built from `NSApp.mainMenu`
 (`ShortcutList`), so it is the discoverable list of those shortcuts and cannot
@@ -293,7 +294,7 @@ is part of reset.
 | --- | --- |
 | NoteSession | Explicit confirmed discard clears URL/source/baseline and the store snapshot, cancels observations, with no disk read/write |
 | NoteModel | Clears note identity, dirty source, errors, selection, viewport and fingerprint; opens blank untitled mode |
-| AppSettings | Removes only its owned keys (noteBookmark, imageFolderBookmarks, didOfferLogin, the retired showNotchIndicator, animationSpeed and hoverDelay); never removes the defaults domain |
+| AppSettings | Removes only its owned keys (noteBookmark, didOfferLogin, animationSpeed, hoverDelay, noteHeight, and the retired showNotchIndicator and imageFolderBookmarks); never removes the defaults domain |
 | Controller | Releases scoped access, cancels pending hover tasks, resets hover/pin/preview state, restores animation/hover defaults and clears native undo history |
 | Login | Production explicitly unregisters an enabled/pending login item; isolated mode never calls ServiceManagement |
 | Presentation | Returns to focused editable blank notepad immediately, without restart |

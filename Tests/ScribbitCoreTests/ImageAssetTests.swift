@@ -574,3 +574,22 @@ extension ImageAssetTests {
         }
     }
 }
+
+extension ImageAssetTests {
+    @Test func resolvedFolderLetsSymlinkedNoteFoldersStoreImages() throws {
+        let real = directory.appendingPathComponent("real-notes")
+        let link = directory.appendingPathComponent("linked-notes")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        #expect(throws: (any Error).self) { _ = try ImageAssetDirectory(authorizedParent: link) }
+        let resolved = ImageAssetDirectory.resolvedFolder(link)
+        #expect(!resolved.path.contains("linked-notes") && resolved.path.hasSuffix("/real-notes"))
+        let store = try ImageAssetDirectory(authorizedParent: resolved)
+        let png = try ImageNormalizer.png(try encoded())
+        let reference = try store.publish(png: png, root: "Note.assets")
+        #expect(try store.verifiedData(for: reference) == png)
+        #expect(FileManager.default.fileExists(atPath: real.appendingPathComponent(reference.source).path))
+        let missing = directory.appendingPathComponent("no-such-folder")
+        #expect(ImageAssetDirectory.resolvedFolder(missing) == missing.standardizedFileURL)
+    }
+}

@@ -7,8 +7,8 @@ import ScribbitCore
 
 extension RichEditorSmoke {
     /// Opt-in actual WebKit/native/disk boundary. This compiles in normal builds
-    /// but runs ONLY through the explicitly authorized rich GUI harness. Folder
-    /// and chooser callbacks select synthetic fixture URLs; this is NOT native
+    /// but runs ONLY through the explicitly authorized rich GUI harness. The
+    /// chooser callback selects a synthetic fixture URL; this is NOT native
     /// picker/OS-permission or physical clipboard acceptance.
     @MainActor
     func verifyImageWorkflow() async throws {
@@ -30,12 +30,7 @@ extension RichEditorSmoke {
         let panel=NotePanel(contentRect:CGRect(x:140,y:140,width:640,height:420),styleMask:[.titled,.nonactivatingPanel],backing:.buffered,defer:false)
         panel.isReleasedWhenClosed=false;panel.contentView=editor.createView();panel.makeKeyAndOrderFront(nil)
         defer {editor.invalidate();panel.orderOut(nil)}
-        editor.imageFolderGrant={ requested,_,_ in
-            let parent=requested.deletingLastPathComponent()
-            guard parent.standardizedFileURL.path == directory.standardizedFileURL.path || parent.standardizedFileURL.path == copyDirectory.standardizedFileURL.path else { throw ImageAssetError.invalidGrant }
-            return ImageFolderAuthorization.Lease(url:parent)
-        }
-        editor.imageChooser={ ImageFolderAuthorization.Lease(url:inputURL) }
+        editor.imageChooser={ inputURL }
         model.captureEditor={ try await editor.capture(inspectionOnly:$0) }
         model.finishEditor={editor.finish($0,source:$1)};model.invalidateEditor={editor.invalidate()}
         model.portableImageCopy={try await editor.portableImageCopy(source:$0,origin:$1,destination:$2)}
@@ -145,7 +140,7 @@ extension RichEditorSmoke {
         print("RICH_IMAGE_TEXT_CLIPBOARD_PASS")
 
         // Same-page provenance resolves a retained Slice; native independently
-        // verifies the existing grant and hash bytes before insertion.
+        // verifies the note folder's hash bytes before insertion.
         let imageClipboardStarted=try await js(editor,"""
             const root=document.querySelector('.ProseMirror'),image=root.querySelector('.scribbit-image-view');
             root.focus();
@@ -203,7 +198,6 @@ extension RichEditorSmoke {
         let copiedAsset=copyDirectory.appendingPathComponent(reference.root).appendingPathComponent(reference.filename)
         try require(try Data(contentsOf:copiedAsset) == assetBytes,"Portable copy omitted/changed asset")
         let copyEditor=RichMarkdownEditor(imagesEnabled:true)
-        copyEditor.imageFolderGrant=editor.imageFolderGrant
         panel.contentView=copyEditor.createView()
         await copyEditor.prepare(source:NoteText.decode(saved)!,url:copy)
         try require(copyEditor.active,"Portable copy rich reopen rejected")

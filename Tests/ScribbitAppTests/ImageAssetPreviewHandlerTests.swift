@@ -49,7 +49,7 @@ final class ImageAssetPreviewHandlerTests {
     }
     @Test func opaqueCapabilitiesRenderOnlyNativeInstalledReferences() async throws {
         let (reference, _) = try image(), handler = ImageAssetPreviewHandler()
-        let inventory = await handler.configure(references: [reference], lease: ImageFolderAuthorization.Lease(url: directory))
+        let inventory = await handler.configure(references: [reference], folder: directory)
         let url = try #require(inventory[reference.source])
         #expect(!url.contains("assets") && !url.contains(reference.hash) && !url.contains(directory.path))
         let request = Request(url)
@@ -69,13 +69,13 @@ final class ImageAssetPreviewHandlerTests {
     }
     @Test func stoppedAndRevokedTasksNeverDeliverLateData() async throws {
         let (reference, _) = try image(), handler = ImageAssetPreviewHandler()
-        let lease = ImageFolderAuthorization.Lease(url: directory)
-        let first = await handler.configure(references: [reference], lease: lease)
+        let folder = directory
+        let first = await handler.configure(references: [reference], folder: folder)
         let firstURL = try #require(first[reference.source]), stopped = Request(firstURL)
         handler.start(stopped); handler.stop(stopped)
         try await Task.sleep(nanoseconds: 50_000_000)
         #expect(stopped.data.isEmpty && stopped.responses.isEmpty && !stopped.finished && stopped.error == nil)
-        let second = await handler.configure(references: [reference], lease: lease)
+        let second = await handler.configure(references: [reference], folder: folder)
         #expect(second[reference.source] != firstURL)
         let stale = Request(firstURL); handler.start(stale)
         #expect(stale.error != nil)
@@ -86,7 +86,7 @@ final class ImageAssetPreviewHandlerTests {
     }
     @Test func missingAndReplacedAssetsDoNotUseCachedPreviewAsAuthority() async throws {
         let (reference, _) = try image(), handler = ImageAssetPreviewHandler()
-        let urls = await handler.configure(references: [reference], lease: ImageFolderAuthorization.Lease(url: directory))
+        let urls = await handler.configure(references: [reference], folder: directory)
         let url = try #require(urls[reference.source])
         let first = Request(url); handler.start(first); try await settle(first)
         #expect(first.finished)
@@ -101,24 +101,24 @@ final class ImageAssetPreviewHandlerTests {
     }
     @Test func absentGrantMintsNoCapabilities() async throws {
         let (reference, _) = try image(), handler = ImageAssetPreviewHandler()
-        #expect(await handler.configure(references: [reference], lease: nil).isEmpty)
+        #expect(await handler.configure(references: [reference], folder: nil).isEmpty)
         handler.invalidate()
     }
 }
 
 extension ImageAssetPreviewHandlerTests {
     @Test func incrementalInventoryKeepsRemovedImagesForUndoUntilInvalidated() async throws {
-        let (reference,_)=try image(),handler=ImageAssetPreviewHandler(),lease=ImageFolderAuthorization.Lease(url:directory)
-        let first=await handler.configure(references:[reference],lease:lease)
+        let (reference,_)=try image(),handler=ImageAssetPreviewHandler(),folder=directory
+        let first=await handler.configure(references:[reference],folder:folder)
         let initial=try #require(first[reference.source])
         let other=try ManagedImageReference(root:"Other.assets",hash:String(repeating:"b",count:64))
-        let updated=handler.update(references:[reference,other],lease:lease,aliases:["alias":reference])
+        let updated=handler.update(references:[reference,other],folder:folder,aliases:["alias":reference])
         #expect(updated[reference.source] == initial && updated["alias"] == initial)
         let request=Request(initial);handler.start(request);try await settle(request)
         #expect(request.finished)
         // Deleting the image then importing another must not revoke it: Undo
         // brings the reference back and it should still render.
-        let afterImport=handler.update(references:[other],lease:lease)
+        let afterImport=handler.update(references:[other],folder:folder)
         #expect(afterImport[reference.source] == initial)
         let undone=Request(initial);handler.start(undone);try await settle(undone)
         #expect(undone.finished)
@@ -130,12 +130,12 @@ extension ImageAssetPreviewHandlerTests {
 
 extension ImageAssetPreviewHandlerTests {
     @Test func previewLimitAlsoPrunesPreviouslyAdmittedButNowOutOfBudgetCapabilities() async throws {
-        let (original,_)=try image(),handler=ImageAssetPreviewHandler(),lease=ImageFolderAuthorization.Lease(url:directory)
-        let initial=await handler.configure(references:[original],lease:lease)
+        let (original,_)=try image(),handler=ImageAssetPreviewHandler(),folder=directory
+        let initial=await handler.configure(references:[original],folder:folder)
         let oldURL=try #require(initial[original.source])
         var references:Set<ManagedImageReference>=[original]
         for index in 0..<50 {references.insert(try ManagedImageReference(root:"A\(index).assets",hash:String(repeating:"b",count:64)))}
-        let map=handler.update(references:references,lease:lease)
+        let map=handler.update(references:references,folder:folder)
         #expect(Set(map.values).count == ImageAssetLimits.referencedCount)
         #expect(map[original.source] == nil)
         let stale=Request(oldURL);handler.start(stale)

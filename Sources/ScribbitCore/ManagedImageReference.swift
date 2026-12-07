@@ -1,12 +1,12 @@
 import Foundation
 
 public enum ImageAssetError: LocalizedError, Equatable {
-    case invalidReference, invalidGrant, unsupportedImage, encodedLimit, pixelLimit, storedLimit
+    case invalidReference, invalidFolder, unsupportedImage, encodedLimit, pixelLimit, storedLimit
     case unsafeFile, contentMismatch, io(Int32), cancelled, importQuota, destinationExists, copyQuota
     public var errorDescription: String? {
         switch self {
         case .invalidReference: return "Image references must name a direct .assets folder and a lowercase SHA-256 PNG file."
-        case .invalidGrant: return "Authorize the note's parent folder before inserting an image."
+        case .invalidFolder: return "The note is not in a local folder, so images cannot be stored next to it."
         case .unsupportedImage: return "Choose one static PNG, JPEG or TIFF image."
         case .encodedLimit: return "The input image exceeds 16 MiB. Export a smaller image and try again."
         case .pixelLimit: return "The image exceeds 16 megapixels or 8192 pixels per edge. Resize it and try again."

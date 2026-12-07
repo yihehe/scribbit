@@ -23,8 +23,8 @@ public struct ImageAssetInventory: Sendable {
 }
 
 /// One executor owns decoding and filesystem work. Neither Markdown storage nor
-/// the text session moves here. Security-scoped grants remain caller-owned and
-/// must outlive each awaited operation. There are no filesystem paths in browser
+/// the text session moves here. Callers pass the note's resolved folder; there
+/// is no separate folder grant. There are no filesystem paths in browser
 /// capabilities; every candidate reference is parsed natively before using it.
 public actor ImageAssetWorker {
     public init() {}
@@ -106,12 +106,12 @@ public actor ImageAssetWorker {
         return try importImage(data,root:root,references:references,authorizedParent:authorizedParent)
     }
     public func copyNote(_ source:String,references:Set<ManagedImageReference>,sourceParent:URL,destination:URL) throws {
-        guard destination.isFileURL else { throw ImageAssetError.invalidGrant }
+        guard destination.isFileURL else { throw ImageAssetError.invalidFolder }
         let sourceInventory=try inventory(references,authorizedParent:sourceParent)
         guard sourceInventory.allAvailable else {throw ImageAssetError.copyQuota}
         // The directory walker refuses every symlinked component, so resolve the
-        // user-chosen destination folder (e.g. /tmp) once, here, as the grant did.
-        let destinationParent=destination.deletingLastPathComponent().resolvingSymlinksInPath()
+        // user-chosen destination folder (e.g. /tmp) once, here.
+        let destinationParent=ImageAssetDirectory.resolvedFolder(destination.deletingLastPathComponent())
         try copyAssets(references,sourceParent:sourceParent,destinationParent:destinationParent)
         guard !Task.isCancelled else { throw ImageAssetError.cancelled }
         try ImageAssetDirectory(authorizedParent:destinationParent).publishNewNote(Data(source.utf8),filename:destination.lastPathComponent)

@@ -232,8 +232,10 @@ backups for valuable notes. See [editor behavior and limits](Docs/MILKDOWN-EDITO
 ### Image evaluation candidate
 
 The separate, explicitly marked Image Candidate implements local images in
-Markdown: Choose Image (⇧⌘I) or paste one PNG/JPEG/TIFF, authorize the note's parent
-folder, and store immutable PNGs in a sibling `.assets` folder. Untitled notes
+Markdown: Choose Image (⇧⌘I) or paste one PNG/JPEG/TIFF, and Scribbit stores
+immutable PNGs in a sibling `<note>.assets` folder, named in settings under Note
+file. There is no folder-access prompt; macOS may ask once for protected
+locations such as Documents or iCloud Drive. Untitled notes
 must be saved first, then insertion repeated. Image descriptions (⌥⌘I) edit alt text;
 titles stay independent. Missing images retain their references/placeholders and
 do not prevent ordinary text saves. Save a Copy carries verified referenced
@@ -241,8 +243,8 @@ assets and requires a new destination filename for image-bearing notes. Undo,
 Reset and failed saves never delete published images.
 Copy/paste of managed images, optionally with adjacent formatted text, is
 supported within the same live note after fresh native asset verification.
-Copies from another note/app, stale copies after reload/recovery, and missing or
-unauthorized assets fail without partial insertion. Use Choose Image for those
+Copies from another note/app, stale copies after reload/recovery, and missing
+assets fail without partial insertion. Use Choose Image for those
 cases. External image-rich HTML remains unsupported; no image URLs are fetched.
 
 `Scripts/build-image-candidate.sh` builds but does not launch a separate signed

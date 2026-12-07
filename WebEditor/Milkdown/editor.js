@@ -676,8 +676,8 @@ function editorImageView(node) {
   const appendRetry = () => {
     if (dom.querySelector("button")) return;
     const retry = document.createElement("button");
-    retry.type = "button"; retry.textContent = "Authorize / Retry image";
-    retry.addEventListener("click", event => { event.preventDefault(); send("imagePermission"); });
+    retry.type = "button"; retry.textContent = "Retry image";
+    retry.addEventListener("click", event => { event.preventDefault(); send("imageRetry"); });
     dom.append(retry);
   };
   dom.addEventListener("error", event => { if (event.target.tagName === "IMG") appendRetry(); }, true);
