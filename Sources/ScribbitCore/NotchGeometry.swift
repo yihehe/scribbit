@@ -5,10 +5,14 @@ public struct NotchGeometry: Equatable {
     public let screen: CGRect
     public let cameraWidth: CGFloat
     public let topInset: CGFloat
-    public init(screen: CGRect, cameraWidth: CGFloat, topInset: CGFloat) {
+    /// Validated NoteHeight for the open content area.
+    public let noteHeight: CGFloat
+    public init(screen: CGRect, cameraWidth: CGFloat, topInset: CGFloat,
+                noteHeight: Double = NoteHeight.defaultValue) {
         self.screen = screen
         self.cameraWidth = max(0, cameraWidth)
         self.topInset = max(0, topInset)
+        self.noteHeight = CGFloat(NoteHeight.normalized(noteHeight))
     }
     /// On unnotched displays, use a small top-center hot zone. Include six points
     /// below a physical notch so the trigger is reachable without entering the camera.
@@ -44,7 +48,7 @@ public struct NotchGeometry: Equatable {
     }
     public var expandedSize: CGSize {
         CGSize(width: min(660, max(1, screen.width - 48)),
-               height: min(460 + contentTop + 12, max(1, screen.height - 36)))
+               height: min(noteHeight + contentTop + 12, max(1, screen.height - 36)))
     }
     /// A pointer-only grace area around the open surface. This does not change
     /// the closed trigger, visible contour, native window, or click hit testing.

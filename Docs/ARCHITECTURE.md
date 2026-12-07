@@ -43,7 +43,7 @@ stateDiagram-v2
     Untitled --> Reading: choose file after Save/Discard/Cancel
     Untitled --> Hidden: dismiss and retain RAM draft
     Untitled --> Editing: Save As creates a new file
-    Editing --> Saving: Done / Escape / outside / deactivate / quit
+    Editing --> Saving: Escape / Cmd-Return / Cmd-W / outside / deactivate / quit
     Saving --> Collapsing: successful dirty save or clean no-op
     Collapsing --> Hidden: fade completes and buffer is released
     Saving --> Editing: conflict / permission / I/O failure
@@ -169,7 +169,7 @@ Disclosure state belongs to `NoteModel` and resets on each successful file open.
 Only the information/control section is a conditional SwiftUI subview: the editor remains at the
 same structural position, retaining selection/undo when its viewport resizes.
 Error recovery stays outside the disclosure. Cmd-Return is registered in the
-native File menu rather than depending on the visibility of the Done button.
+native File menu, so it closes the note whether or not the disclosure is open.
 
 `NoteFooter` is always present below the information section, independent of
 editing/preview/welcome content. It overlays the cached 14-point frog and a small
@@ -189,10 +189,20 @@ Command-comma can use the always-visible native chevron as a fallback anchor whe
 collapsed, so it needs neither a hidden gear nor asynchronous layout retry.
 The controller refreshes login state when the popup opens and after
 changes. `NSApp.mainMenu` remains for standard editing/keyboard actions; it is not
-a persistent system menu-bar status item.
+a persistent system menu-bar status item. As an `LSUIElement` app Scribbit never
+shows that menu, but AppKit routes key equivalents through it, so every item needs
+a shortcut; clickable actions belong in the settings popup. The popup keeps only
+Choose File and New File (Save As for an untitled note) as file actions. Closing,
+saving and the image Choose (⇧⌘I) and Description (⌥⌘I) actions are keyboard
+shortcuts; image folder authorization comes from the open-time, insertion-time and
+placeholder Retry prompts; Save a Copy remains in the save-error recovery bar. The
+popup's Keyboard Shortcuts page, which replaces the settings page inside the same
+popover with a back button, is built from `NSApp.mainMenu`
+(`ShortcutList`), so it is the discoverable list of those shortcuts and cannot
+drift from them.
 
 Popup presentation holds pointer-exit, outside-click and app-deactivation close.
-Escape dismisses the popup before closing the note. Explicit Done/Choose/Create/
+Escape dismisses the popup before closing the note. Explicit Choose/Create/
 Quit paths dismiss it before continuing their normal save-first lifecycle.
 When no file has been selected, the same native editor presents an editable
 untitled notepad. A permanently visible strip offers Open and Save As, and warns

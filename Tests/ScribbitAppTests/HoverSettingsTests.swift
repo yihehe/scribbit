@@ -28,6 +28,18 @@ struct HoverSettingsTests {
         #expect(AppSettings(isolated: true).hoverDelay == HoverDelay.defaultValue)
     }
 
+    @Test @MainActor func noteHeightIsStoredNormalizedAndIndependent() {
+        let settings = AppSettings(isolated: true)
+        #expect(settings.noteHeight == NoteHeight.defaultValue)
+        settings.noteHeight = 613
+        #expect(settings.noteHeight == 620)
+        settings.noteHeight = -5
+        #expect(settings.noteHeight == NoteHeight.range.lowerBound)
+        #expect(settings.hoverDelay == HoverDelay.defaultValue && settings.animationSpeed == 1)
+        settings.reset()
+        #expect(settings.noteHeight == NoteHeight.defaultValue)
+    }
+
     @Test @MainActor func hoverPreferenceDoesNotChangeOtherSettings() {
         let settings = AppSettings(isolated: true)
         settings.animationSpeed = 1.75

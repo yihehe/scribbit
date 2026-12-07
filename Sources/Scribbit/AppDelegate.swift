@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         super.init()
         model.animationSpeed = settings.animationSpeed
         model.hoverDelay = settings.hoverDelay
+        model.noteHeight = settings.noteHeight
         model.captureEditor = { [weak self] inspection in
             guard let self else { return nil }
             if let richEditor = self.richEditor, richEditor.active {
@@ -134,6 +135,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         panel.setAccessibilityLabel("Scribbit editor")
     }
 
+    /// Scribbit is an LSUIElement app, so this menu bar is never shown. It still
+    /// has to exist: AppKit routes key equivalents through NSApp.mainMenu, so it
+    /// is what makes Cmd-O/S/W/Return/Q/comma and the standard Edit shortcuts
+    /// (undo, cut/copy/paste, select all, find) work in the editor. Every item
+    /// needs a key equivalent; one without a shortcut is unreachable. Put
+    /// clickable actions in the settings popover instead. The popover's
+    /// Keyboard Shortcuts list is built from this menu (ShortcutList).
     private func createMenus() {
         let main = NSMenu()
         let appRoot = NSMenuItem()
@@ -146,16 +154,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let fileRoot = NSMenuItem(title: "File", action: nil, keyEquivalent: "")
         let file = NSMenu(title: "File")
         file.addItem(item("Choose Note…", #selector(chooseAction), key: "o"))
-        file.addItem(item("Create Note File…", #selector(createAction)))
         file.addItem(item("Save", #selector(saveAction), key: "s"))
-        if richEditor?.imagesEnabled == true {
-            file.addItem(item("Choose Image…", #selector(chooseImageAction)))
-            file.addItem(item("Edit Image Description…", #selector(describeImageAction)))
-            file.addItem(item("Authorize Image Folder…", #selector(authorizeImageAction)))
-        }
         file.addItem(item("Close Note", #selector(closeAction), key: "w"))
         file.addItem(item("Done", #selector(closeAction), key: "\r"))
-        file.addItem(item("Toggle Note Information", #selector(toggleControlsAction)))
+        if richEditor?.imagesEnabled == true {
+            file.addItem(item("Choose Image…", #selector(chooseImageAction), key: "i", modifiers: [.command, .shift]))
+            file.addItem(item("Edit Image Description…", #selector(describeImageAction), key: "i", modifiers: [.command, .option]))
+        }
         fileRoot.submenu = file
         main.addItem(fileRoot)
         let editRoot = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
@@ -176,8 +181,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
         for menu in [app, file, edit] { menu.delegate = self }
     }
-    private func item(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
+    private func item(_ title: String, _ action: Selector, key: String, modifiers: NSEvent.ModifierFlags = .command) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.keyEquivalentModifierMask = modifiers
         item.target = self
         return item
     }
@@ -216,23 +222,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             model: model, settings: popupState, canChangeLogin: permitsSystemSettings,
             choose: { [weak self] in self?.chooseAction() },
             create: { [weak self] in self?.createAction() },
-            save: { [weak self] in self?.saveAction() },
-            saveCopy: { [weak self] in
-                Task { await self?.saveCopy() }
-            },
-            close: { [weak self] in self?.closeAction() },
             loginChanged: { [weak self] in self?.toggleLogin() },
             speedChanged: { [weak self] rate in self?.setAnimationSpeed(rate) },
             hoverDelayChanged: { [weak self] delay in self?.setHoverDelay(delay) },
+            noteHeightChanged: { [weak self] height in self?.setNoteHeight(height) },
             about: { [weak self] in self?.about() },
             quit: { [weak self] in self?.quit() },
-            imageActionsEnabled: richEditor?.imagesEnabled == true,
-            chooseImage: { [weak self] in self?.chooseImageAction() },
-            describeImage: { [weak self] in self?.describeImageAction() },
-            authorizeImages: { [weak self] in self?.authorizeImageAction() }))
+            shortcuts: ShortcutList.sections(from: NSApp.mainMenu,
+                                             extraKeys: [#selector(closeAction): ["⎋"]])))
+        // Settings and its Keyboard Shortcuts page swap in place; let the
+        // popover follow the shown page's height.
+        (settingsPopover.contentViewController as? NSHostingController<SettingsPopupView>)?.sizingOptions = .preferredContentSize
         settingsPresented = true
         exitWork?.cancel(); exitWork = nil
-        settingsPopover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        // Open below the anchor. preferredEdge is in the anchor's coordinates,
+        // and the gear/chevron NSButtons are flipped, so their bottom is maxY.
+        settingsPopover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: anchor.isFlipped ? .maxY : .minY)
     }
     @objc private func settingsAction() {
         Task {
@@ -257,7 +262,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
             camera = max(0, right.minX - left.maxX)
         }
-        return NotchGeometry(screen: screen.frame, cameraWidth: camera, topInset: screen.safeAreaInsets.top)
+        return NotchGeometry(screen: screen.frame, cameraWidth: camera, topInset: screen.safeAreaInsets.top,
+                             noteHeight: model.noteHeight)
     }
     private func target(at point: CGPoint) -> Int? {
         NSScreen.screens.indices.first { index in
@@ -667,11 +673,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         settingsPopover.performClose(nil)
         richEditor.chooseImage()
     }
-    @objc private func authorizeImageAction() {
-        guard !presentingDialog, !model.isBusy, !closing else { return }
-        guard let richEditor, richEditor.active else {model.error="Image authorization requires supported rich Markdown. No conversion was made.";return}
-        richEditor.authorizeImages()
-    }
     @objc private func describeImageAction() {
         guard !presentingDialog, !model.isBusy, !closing else { return }
         guard let richEditor, richEditor.active else {model.error="Switch to supported rich Markdown and select an image first. No conversion was made.";return}
@@ -838,7 +839,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
               target(at: pointerLocation) == candidate else { return }
         scheduleDwell(for: candidate)
     }
-    @objc private func toggleControlsAction() { model.controlsExpanded.toggle() }
+    /// Applies live while the slider moves: the open surface is reconfigured in
+    /// its expanded state, and the settings popover follows its gear anchor.
+    private func setNoteHeight(_ height: Double) {
+        let normalized = NoteHeight.normalized(height)
+        guard model.noteHeight != normalized else { return }
+        settings.noteHeight = normalized
+        model.noteHeight = settings.noteHeight
+        if panel.isVisible, !presenter.isTransitioning,
+           let screen = NSScreen.screens.first(where: { $0.frame.intersects(panel.frame) }) ?? NSScreen.main {
+            presenter.configure(geometry(screen))
+        }
+    }
     private func screensChanged() {
         dwell?.cancel(); dwell = nil; hover = HoverGate()
         exitWork?.cancel(); exitWork = nil
@@ -1051,6 +1063,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         model.animationSpeed = settings.animationSpeed
         presenter.animationSpeed = settings.animationSpeed
         model.hoverDelay = settings.hoverDelay
+        model.noteHeight = settings.noteHeight
         dwell?.cancel(); dwell = nil
         exitWork?.cancel(); exitWork = nil
         hover = HoverGate()
@@ -1193,6 +1206,21 @@ extension AppDelegate {
         applicationDeactivated()
         try await Task.sleep(nanoseconds: 220_000_000)
         try check(model.isOpen && !closing && panel.isVisible, "Settings interaction dismissed the note")
+        if let popupWindow = settingsPopover.contentViewController?.view.window, let anchorWindow = anchor.window {
+            let anchorFrame = anchorWindow.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+            try check(popupWindow.frame.maxY <= anchorFrame.midY, "Settings popup did not open below its anchor")
+        }
+        let restingHeight = model.noteHeight, restingFrame = panel.frame
+        guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(panel.frame) }) ?? NSScreen.main else {
+            throw CocoaError(.featureUnsupported)
+        }
+        setNoteHeight(NoteHeight.normalized(restingHeight - 120))
+        try check(settings.noteHeight == model.noteHeight && model.noteHeight != restingHeight &&
+                  panel.frame == geometry(screen).panelFrame() && panel.frame.height < restingFrame.height &&
+                  panel.frame.maxY == restingFrame.maxY && settingsPopover.isShown && model.isOpen,
+                  "Note height did not resize the open surface live under the popup")
+        setNoteHeight(restingHeight)
+        try check(panel.frame == restingFrame, "Note height did not restore the open surface")
         settingsPopover.performClose(nil)
         try await waitForSmoke { !self.settingsPresented }
         try check(EditorProbe.find(in: panel.contentView!)?.view === editor.view &&
@@ -1200,7 +1228,7 @@ extension AppDelegate {
                   editor.undoManager === popupHistory, "Settings popup replaced editor, source, selection or undo")
         model.controlsExpanded = false
         try await waitForSmoke { self.controlButton("openSettings", in: self.panel.contentView) == nil }
-        print("SETTINGS_POPUP_SMOKE_PASS: collapsed Command-comma/visible chevron anchor, expanded gear, hold during popup, editor/selection/history retention")
+        print("SETTINGS_POPUP_SMOKE_PASS: collapsed Command-comma/visible chevron anchor, expanded gear, popup below anchor, live note height resize/restore, hold during popup, editor/selection/history retention")
         let beforeComposition = model.text
         editor.setSelectedRange(NSRange(location: beforeComposition.utf16.count, length: 0))
         editor.view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0),
@@ -1569,11 +1597,11 @@ extension AppDelegate {
             NSApp.postEvent(event, atStart: false)
         }
     }
-    private func waitForSmoke(_ condition: () -> Bool) async throws {
+    private func waitForSmoke(line: UInt = #line, _ condition: () -> Bool) async throws {
         let deadline = ProcessInfo.processInfo.systemUptime + 5
         while !condition() {
             guard ProcessInfo.processInfo.systemUptime < deadline else {
-                throw NSError(domain: "ShellSmoke", code: 2, userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for shell state"])
+                throw NSError(domain: "ShellSmoke", code: 2, userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for shell state at AppDelegate.swift:\(line)"])
             }
             try await Task.sleep(nanoseconds: 5_000_000)
         }

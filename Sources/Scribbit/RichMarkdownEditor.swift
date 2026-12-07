@@ -475,7 +475,7 @@ final class RichMarkdownEditor: NSObject, ObservableObject, WKScriptMessageHandl
         case "imageBytes": receiveImageBytes(body)
         case "imageCancel":
             if body["id"] as? String == imageRequest?.id { cancelNativeImageImport() }
-        case "imagePermission": authorizeImages(renew:false)
+        case "imagePermission": authorizeImages()
         case "loaded":
             guard loadWaiter != nil else { return }
             timer?.cancel(); timer = nil
@@ -659,10 +659,9 @@ extension RichMarkdownEditor {
         _ = try Self.imageAliases(result)
         return result
     }
-    /// The menu command renews the grant explicitly. The placeholder Retry
-    /// button reuses a still-valid grant and prompts only when none resolves;
-    /// either way, previews are rebuilt so files are checked afresh.
-    func authorizeImages(renew:Bool = true) {
+    /// The placeholder Retry button reuses a still-valid grant and prompts only
+    /// when none resolves; previews are then rebuilt so files are checked afresh.
+    func authorizeImages() {
         guard imagesEnabled, active, !importingImage, !readOnly, !needsRecovery, imagePermissionRequest == nil, imageDescriptionRequest == nil else { return }
         let expected=generation, request=UUID()
         imagePermissionRequest=request
@@ -671,7 +670,7 @@ extension RichMarkdownEditor {
             defer { if imagePermissionRequest == request { imagePermissionRequest=nil;imagePermissionTask=nil } }
             guard let url=noteURL else { await imageSaveFirst?(); return }
             do {
-                let lease=try await imageFolderGrant?(url,true,renew)
+                let lease=try await imageFolderGrant?(url,true,false)
                 guard generation == expected, active, imagePermissionRequest == request, !Task.isCancelled else { return }
                 imageLease=lease
                 let previews=await imagePreviews.configure(references:Set(imageAliases.values),lease:lease,aliases:imageAliases)

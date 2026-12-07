@@ -13,7 +13,7 @@ final class AppSettings {
     /// showNotchIndicator is retired (the frog is always shown); Reset still
     /// clears a value left by older versions.
     func reset() {
-        for key in ["noteBookmark", "imageFolderBookmarks", "didOfferLogin", "showNotchIndicator", "animationSpeed", "hoverDelay"] {
+        for key in ["noteBookmark", "imageFolderBookmarks", "didOfferLogin", "showNotchIndicator", "animationSpeed", "hoverDelay", "noteHeight"] {
             if let defaults { defaults.removeObject(forKey: key) }
             else { memory.removeValue(forKey: key) }
         }
@@ -43,6 +43,10 @@ final class AppSettings {
     var hoverDelay: Double {
         get { HoverDelay.normalized(value("hoverDelay") as? Double ?? HoverDelay.defaultValue) }
         set { set(HoverDelay.normalized(newValue), key: "hoverDelay") }
+    }
+    var noteHeight: Double {
+        get { NoteHeight.normalized(value("noteHeight") as? Double ?? NoteHeight.defaultValue) }
+        set { set(NoteHeight.normalized(newValue), key: "noteHeight") }
     }
 
 }

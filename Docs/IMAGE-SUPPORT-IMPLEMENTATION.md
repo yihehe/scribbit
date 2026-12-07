@@ -19,7 +19,7 @@ fetched: the toolbar change landed as 41c64fa, with a tree identical to baseline
 
 | Operation | Implemented behavior |
 | --- | --- |
-| Choose Image | Existing native File/settings actions; select one static PNG/JPEG/TIFF, normalized to immutable PNG without downsampling |
+| Choose Image | ⇧⌘I, listed under settings → Keyboard Shortcuts; select one static PNG/JPEG/TIFF, normalized to immutable PNG without downsampling |
 | Raw image paste | Only the File supplied by the paste event; preflight before encoding, separate bounded one-shot base64 message, native revalidation and worker-side decoding |
 | Opening a note | With no resolvable folder grant: a note that already references managed images asks for its folder and does not open if declined; any other note chosen with Choose File or New File is offered the grant once per session, and declining just defers to insertion time. Granting stores a bookmark only; the .assets folder is created by the first image |
 | Declined at insertion | Paste or Choose Image asks for the folder; declining rejects the insertion without changing text or selection |
@@ -41,7 +41,8 @@ The separate candidate uses the existing **RAM preferences and no-login** launch
 path and its own bundle ID, com.stephenhe.Scribbit.candidate.images. Directory
 bookmarks in this evaluation candidate are RAM-only, just like its note bookmark.
 A normal future-enabled build would use the existing persistent settings store;
-this candidate does not modify production settings. Reauthorization is explicit,
+this candidate does not modify production settings. A grant that no longer
+resolves is renewed through the placeholder Retry or the next insertion prompt,
 and the newest bookmark is tried first so a renewed grant supersedes a revoked
 one. Cancelling a picker keeps the draft and original selection.
 
@@ -106,7 +107,8 @@ page/note recovery/reset/teardown. Within one note generation they are additive:
 an image deleted before another import keeps its preview, so Undo restores it
 rather than a placeholder. Only non-current references are evicted, at the 50
 cap. The placeholder Retry button reuses a valid grant and prompts only if none
-resolves; the Authorize menu command renews explicitly.
+resolves. There is no separate Authorize command: opening, insertion and Retry
+prompt when needed.
 
 Thumbnails are lazy and at most 1600 pixels per edge. An IntersectionObserver
 releases offscreen image DOM/src after intrinsic geometry is known, preserving

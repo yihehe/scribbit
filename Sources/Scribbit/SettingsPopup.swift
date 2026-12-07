@@ -31,82 +31,140 @@ struct SettingsPopupView: View {
     var canChangeLogin = true
     let choose: () -> Void
     let create: () -> Void
-    let save: () -> Void
-    let saveCopy: () -> Void
-    let close: () -> Void
     let loginChanged: () -> Void
     let speedChanged: (Double) -> Void
     let hoverDelayChanged: (Double) -> Void
+    var noteHeightChanged: (Double) -> Void = { _ in }
     let about: () -> Void
     let quit: () -> Void
-    var imageActionsEnabled = false
-    var chooseImage: () -> Void = {}
-    var describeImage: () -> Void = {}
-    var authorizeImages: () -> Void = {}
+    var shortcuts: [ShortcutSection] = []
+    /// The shortcut reference replaces the settings page inside the same
+    /// popover rather than stacking a second popover on it.
+    @State private var showsShortcuts = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Scribbit Settings").font(.headline)
-            HStack {
-                Button("Choose File…", action: choose)
-                Button(model.isUntitled ? "Save As…" : "New File…", action: create)
-            }
-            HStack {
-                Group {
-                    Button(model.isUntitled ? "Save As…" : "Save Now", action: save)
-                    Button("Save a Copy…", action: saveCopy).disabled(model.isUntitled)
-                }.disabled(!model.isOpen)
-                Spacer()
-                Button("Done", action: close)
-            }
-            if imageActionsEnabled {
-                HStack {
-                    Button("Choose Image…", action:chooseImage)
-                    Button("Image Description…", action:describeImage)
-                }.disabled(!model.isOpen)
-                Button("Authorize Image Folder…",action:authorizeImages).disabled(!model.isOpen)
-            }
-            Divider()
-            Toggle("Launch at Login", isOn: Binding(
-                get: { settings.launchAtLogin }, set: { _ in loginChanged() }))
-                .disabled(!canChangeLogin)
-            if settings.loginRequiresApproval {
-                Button("Approve in Login Settings…", action: loginChanged)
-                    .disabled(!canChangeLogin)
-                Text("macOS requires approval before Scribbit can launch at login.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            HStack {
-                Text("Animation speed")
-                Spacer()
-                Text(AnimationSpeed.label(model.animationSpeed))
-                    .monospacedDigit()
-            }
-            Slider(value: Binding(get: { model.animationSpeed }, set: speedChanged),
-                   in: AnimationSpeed.range, step: 0.25)
-                .accessibilityLabel("Animation speed")
-            HStack {
-                Text("Hover to open")
-                Spacer()
-                Text(HoverDelay.label(model.hoverDelay)).monospacedDigit()
-            }
-            Slider(value: Binding(get: { model.hoverDelay }, set: { value in
-                hoverDelayChanged(HoverDelay.normalized(value))
-            }), in: HoverDelay.range, step: HoverDelay.step)
-                .accessibilityLabel("Hover delay before opening")
-                .accessibilityIdentifier("hoverDelaySlider")
-            Divider()
-            HStack {
-                Button("About", action: about)
-                Spacer()
-                Button("Quit Scribbit", action: quit)
+        Group {
+            if showsShortcuts {
+                ShortcutListView(sections: shortcuts) { showsShortcuts = false }
+            } else {
+                settingsPage
             }
         }
         .font(.callout)
         .padding(16)
         .frame(width: 320)
         .disabled(model.isBusy)
+    }
+
+    private var settingsPage: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Settings").font(.headline).padding(.bottom, 8)
+            Toggle(isOn: Binding(get: { settings.launchAtLogin }, set: { _ in loginChanged() })) {
+                Text("Launch at Login").frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch).controlSize(.small)
+            .disabled(!canChangeLogin)
+            .frame(minHeight: 26)
+            if settings.loginRequiresApproval {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Allow Scribbit in macOS Login Settings to launch it at login.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Approve in Login Settings…", action: loginChanged)
+                        .disabled(!canChangeLogin)
+                }
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 2) }
+                .padding(.top, 4)
+            }
+            valueRow("Note height", NoteHeight.label(model.noteHeight)).padding(.top, 10)
+            Slider(value: Binding(get: { model.noteHeight }, set: { value in
+                noteHeightChanged(NoteHeight.normalized(value))
+            }), in: NoteHeight.range, step: NoteHeight.step)
+                .controlSize(.small)
+                .accessibilityLabel("Note height")
+                .accessibilityIdentifier("noteHeightSlider")
+            valueRow("Hover to open", HoverDelay.label(model.hoverDelay)).padding(.top, 10)
+            Slider(value: Binding(get: { model.hoverDelay }, set: { value in
+                hoverDelayChanged(HoverDelay.normalized(value))
+            }), in: HoverDelay.range, step: HoverDelay.step)
+                .controlSize(.small)
+                .accessibilityLabel("Hover delay before opening")
+                .accessibilityIdentifier("hoverDelaySlider")
+            valueRow("Animation speed", AnimationSpeed.label(model.animationSpeed)).padding(.top, 10)
+            Slider(value: Binding(get: { model.animationSpeed }, set: speedChanged),
+                   in: AnimationSpeed.range, step: 0.25)
+                .controlSize(.small)
+                .accessibilityLabel("Animation speed")
+            Divider().padding(.vertical, 10)
+            Text("Note file").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                .padding(.bottom, 5)
+            HStack(spacing: 6) {
+                Button("Choose File…", action: choose)
+                Button(model.isUntitled ? "Save As…" : "New File…", action: create)
+            }
+            Divider().padding(.vertical, 10)
+            // The menu bar is never shown (LSUIElement), so this reference is
+            // the only place keyboard-only actions are discoverable.
+            Button { showsShortcuts = true } label: {
+                HStack {
+                    Text("Keyboard Shortcuts")
+                    Spacer()
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("keyboardShortcuts")
+            HStack {
+                Button("About", action: about)
+                Spacer()
+                Button("Quit Scribbit", action: quit)
+            }
+            .padding(.top, 12)
+        }
         .accessibilityIdentifier("settingsPopup")
+    }
+
+    private func valueRow(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(value).monospacedDigit().foregroundStyle(.secondary)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+struct ShortcutListView: View {
+    let sections: [ShortcutSection]
+    let back: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: back) {
+                Label("Settings", systemImage: "chevron.left")
+            }
+            .buttonStyle(.link)
+            .accessibilityIdentifier("shortcutsBack")
+            .padding(.bottom, 6)
+            Text("Keyboard Shortcuts").font(.headline)
+            ForEach(sections) { section in
+                Divider().padding(.vertical, 8)
+                Text(section.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .padding(.bottom, 4)
+                ForEach(section.rows) { row in
+                    HStack {
+                        Text(row.title)
+                        Spacer()
+                        Text(row.keys.joined(separator: "  ")).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+        .accessibilityIdentifier("keyboardShortcutList")
     }
 }
 

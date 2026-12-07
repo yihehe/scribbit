@@ -36,6 +36,7 @@ final class NoteModel: ObservableObject {
     @Published var controlsExpanded = false
     @Published var animationSpeed = 1.0
     @Published var hoverDelay = HoverDelay.defaultValue
+    @Published var noteHeight = NoteHeight.defaultValue
     @Published private(set) var isUntitled = true
     @Published private(set) var isBusy = false
     /// One concrete asynchronous editor seam. Native operation has no callback.

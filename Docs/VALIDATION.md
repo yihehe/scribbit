@@ -1,5 +1,36 @@
 # Validation record
 
+## Settings popover cleanup — December 7, 2026
+
+The settings popover drops Done, Save Now, Save a Copy, the image buttons and
+Authorize Image Folder, and adopts a single-pane layout: Launch at Login, Note
+height, Hover to open, Animation speed, Note file actions, an in-place Keyboard
+Shortcuts page built from the hidden `NSApp.mainMenu`, About and Quit. It opens
+below its anchor. Choose Image and Image Description move to ⇧⌘I and ⌥⌘I. Menu
+items without a key equivalent were removed. The information section slides from
+behind the footer in both directions. A new persisted Note height setting sizes
+the open surface live.
+
+| Check | Evidence |
+| --- | --- |
+| Swift/native/filesystem | 232 tests in 34 suites pass: shortcut sections, merged actions, glyphs and hidden/unreachable items (`ShortcutListTests`); NoteHeight normalization and screen-capped geometry (`NoteHeightTests`); stored, independent and reset note height (`HoverSettingsTests`) |
+| Offline CI / shell | 26 Python tests and three shell runner contracts pass; script syntax, Info.plist lint and `git diff --check` clean |
+| Signed build | `Scripts/build-app.sh` produced build/Scribbit.app with a strict signature |
+| Native GUI | Full native suite PASS (17 markers). SETTINGS_POPUP_SMOKE_PASS now also checks that the popover opens below its gear anchor and that Note height resizes the open panel live under the popover, keeping its top edge, then restores the exact frame |
+| Actual WebKit, real controller | Full rich suite PASS (25 markers), including image CSP/missing-asset and reopen checks |
+
+One native run failed at the new check because the test edit dropped the
+popover close before waiting for dismissal; restoring that line fixed it. Smoke
+waits now report their caller's line on timeout. Logs: build/smoke-native/ and
+build/smoke-rich/. No real notes, preferences or clipboard were read.
+
+### Not established
+
+The section slide, popover resizing between pages and live height dragging were
+reviewed manually in the Image Candidate only; there is no frame-level animation
+assertion for them. ⇧⌘I and ⌥⌘I routing through WebKit was not exercised by the
+GUI suites.
+
 ## Seamless reopen — December 6, 2026
 
 Close and reopen now restore scroll offset and caret/selection while the panel
