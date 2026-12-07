@@ -205,7 +205,7 @@ extension RichEditorSmoke {
         let copyEditor=RichMarkdownEditor(imagesEnabled:true)
         copyEditor.imageFolderGrant=editor.imageFolderGrant
         panel.contentView=copyEditor.createView()
-        await copyEditor.prepare(source:String(data:saved,encoding:.utf8)!,url:copy)
+        await copyEditor.prepare(source:NoteText.decode(saved)!,url:copy)
         try require(copyEditor.active,"Portable copy rich reopen rejected")
         let copyRendered=try await js(copyEditor,"""
             for(let i=0;i<300;i++) { const image=document.querySelector('.scribbit-image img');
@@ -225,7 +225,7 @@ extension RichEditorSmoke {
         await model.saveCopy(to:sourceCopy)
         try require(model.error != nil && !FileManager.default.fileExists(atPath:sourceCopy.path),"Source-mode copy used stale rich image inventory")
         try require(try Data(contentsOf:note) == saved,"Source-mode copy changed original baseline")
-        model.text=String(data:saved,encoding:.utf8)!
+        model.text=NoteText.decode(saved)!
         try require(await model.changeEditorMode(toRich:true,importRich:{source,url in await editor.prepare(source:source,url:url);return editor.active},activateSource:{}),"Image source-to-rich restore failed")
         print("RICH_IMAGE_SOURCE_COPY_PASS")
 
