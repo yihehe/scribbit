@@ -60,6 +60,21 @@ final class NoteSessionTests {
         #expect(throws: NoteError.conflict) { try session.save() }
         #expect(session.text == "Pending" && session.isDirty)
     }
+    // Foundation strips a leading BOM on newer macOS but keeps U+FEFF on
+    // macOS 15; editable text must not depend on which one runs.
+    @Test func decodingRemovesExactlyOneEncodingBOMOnEveryRelease() throws {
+        #expect(NoteText.decode(Data("\u{FEFF}Text\r\n".utf8)) == "Text\r\n")
+        #expect(NoteText.decode(Data("\u{FEFF}\u{FEFF}Text".utf8)) == "\u{FEFF}Text")
+        #expect(NoteText.decode(Data("Text\u{FEFF}".utf8)) == "Text\u{FEFF}")
+        #expect(NoteText.decode(NoteText.utf8BOM) == "")
+        #expect(NoteText.decode(Data()) == "")
+        #expect(NoteText.decode(NoteText.utf8BOM + Data([0xFF])) == nil)
+        let store = MemoryStore()
+        store.bytes = Data("\u{FEFF}Text\r\n".utf8)
+        let session = NoteSession(store: store)
+        try session.open(url)
+        #expect(session.text == "Text\r\n" && !session.isDirty)
+    }
     @Test func confirmedResetDiscardsOnlyMemoryWithoutDiskIO() throws {
         let store = MemoryStore()
         let session = NoteSession(store: store)
