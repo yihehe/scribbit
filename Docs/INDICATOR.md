@@ -14,12 +14,19 @@ discoverable on first launch.
 | Click handling | Nonactivating, click-through status-level window; no menu-bar clicks are consumed |
 | Transition | Expands from the wing's left-shifted center into the centered editor; collapse ends at the same resting shape |
 | Unnotched display | Connected wing on the simulated top-center notch, at 24-point resting height |
-| Displays | Rebuilt on display changes; each display uses its own global coordinates |
+| Displays | One persistent window per display, reconciled in place on display changes; each display uses its own global coordinates |
 
 `RestingNotchView` and the expanded host share `NotchContour`. The closed wing's
 size and horizontal offset come from `NotchGeometry`; Core Animation carries the
 offset with the width spring while the native window stays fixed. The small pencil
 itself hides as opening starts and reappears once collapse finishes.
+
+The wing window is never ordered out or rebuilt for a transition. On the note's
+display it stays in place under the note panel, whose opaque silhouette starts
+from, and collapses back to, the same contour: the panel's first frame covers
+the frog, and the frog fades back in after the panel leaves (120 ms at 1×,
+scaled by the Animation speed setting; fixed under Reduce Motion). Wings on
+other displays fade out while the note is open. `RestingWing` holds this rule.
 
 No persistent menu-bar status item is created. Reopen the running app through
 Finder/Spotlight as an alternative to hover; the gear is an accessible native

@@ -1,5 +1,50 @@
 # Validation record
 
+## Persistent resting wing — December 7, 2026
+
+The resting frog wing no longer pops in and out around the open and collapse
+animations. Previously it was handed off "break before make". Opening ordered
+every wing window out before the note panel was shown. Collapse ordered the
+panel out, then released the document, and only then built brand-new wing
+windows. For a few frames nothing was drawn beside the notch, and then the frog
+snapped in. Display changes also rebuilt every wing. Now there is one wing
+window per display, created once and updated in place. The wing on the note's
+display stays under the panel, whose opaque silhouette starts from and collapses
+back to the same contour. The frog is hidden while covered and fades back in
+after collapse: 120 ms at 1×, scaled by Animation speed, fixed under Reduce
+Motion. Wings on other displays fade out while the note is open. Wing windows
+also disable automatic window animation and deactivation hiding, and use the
+presenter's window level. `NotchPresenter`, `NotchContour` and `NotchMotion` are
+unchanged.
+
+The cause was found by two independent read-only reviews (Fable 5.2 and GPT-6.2
+Astra), which agreed on it. Both prototypes were then compared on the user's
+display. Both removed the pop, so the one that leaves the presenter untouched
+was chosen.
+
+| Check | Evidence |
+| --- | --- |
+| Swift/native/filesystem | 233 tests in 34 suites pass. New `RestingWingTests`: the note's wing is never hidden and opening does not blank the frog early. Every opening and collapse keyframe, on three displays and three note heights, keeps the top edge fixed and covers the wing and frog. The frog fade follows Animation speed and stays fixed under Reduce Motion |
+| Offline CI / shell | 26 Python tests and three shell runner contracts pass; `git diff --check` clean |
+| Signed build | `Scripts/build-app.sh` produced build/Scribbit.app |
+| Native GUI | Full native suite PASS (17 markers). The lifecycle check now asserts the same wing windows persist and stay visible while opening, and that the frog returns after collapse |
+| Actual WebKit, real controller | Full rich suite PASS (25 markers) twice. An earlier run failed once at "First open did not focus the new web editor when its animation began": the responder was the web view, but the panel was not yet key, seconds after another app had quit. The two reruns passed unchanged |
+| Manual | The user compared both prototypes on a physical notch at normal and slow speeds; the pop-in was gone in both |
+
+Logs: build/smoke-native/, build/smoke-rich/, build/smoke-rich-run1/ (the
+failed run) and build/smoke-rich-run2/. No real notes, preferences or clipboard
+were read.
+
+### Not established
+
+The reported gap between the wing and the top of the screen during animations
+has no code-level cause. Keyframe, frame, window-level, shadow and menu-bar
+layering checks all put both surfaces at the screen top. It was not separately
+confirmed gone; a high-frame-rate recording would settle it. Hiding the wing
+from screen recording was researched and not implemented: Apple documents
+`NSWindow.SharingType.none` as not for capture exclusion, and no public API
+detects an active share.
+
 ## Image folder grant removed — December 7, 2026
 
 Scribbit no longer asks the user to authorize a note's folder before storing or

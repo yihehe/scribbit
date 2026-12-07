@@ -419,7 +419,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if !model.isOpen { model.openUntitled() }
         if let richEditor, model.isUntitled, !richEditor.active { await prepareRichEditor(richEditor, url: nil) }
         if let destination { presenter.configure(geometry(destination)) }
-        indicators.forEach { $0.orderOut(nil) }
+        // Make-before-break: this display's wing stays put under the panel.
+        presentIndicators(.arriving, animated: true)
         openedByHover = fromHover
         pointerInsideSurface = true
         // The note is restored while the panel is still hidden. Lay it out and
@@ -429,6 +430,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         panel.contentView?.layoutSubtreeIfNeeded()
         focusEditor(in: panel.contentView)
         await presenter.reveal(takeFocus: true)
+        if panel.isVisible { presentIndicators(.covering, animated: false) }
         // Idempotent: an editor that already holds the keyboard is left alone.
         if !closing { focusEditor(in: panel.contentView) }
         trackOpenPointer()
@@ -514,13 +516,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             return false
         }
         if closingRichEditor { panel.makeFirstResponder(nil) }
+        // Still covered by the open panel: collapse ends on the waiting wing.
+        presentIndicators(.covering, animated: false)
         await presenter.dismiss()
         model.clearClosedPresentation()
         richEditor?.releaseClosedDocument()
         dwell?.cancel(); dwell = nil
         hover.suppressUntilExit()
         if target(at: self.pointerLocation) == nil { _ = hover.move(to: nil) }
-        refreshIndicators()
+        refreshIndicators(animated: true)
         return true
     }
 
@@ -731,23 +735,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if state == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
         else { setLogin(enabled: state != .enabled, reportError: true) }
     }
-    private func refreshIndicators() {
-        indicators.forEach { $0.orderOut(nil) }; indicators.removeAll()
-        guard !panel.isVisible else { return }
-        for screen in NSScreen.screens {
-            let layout = geometry(screen)
-            let indicator = NSPanel(contentRect: layout.indicator, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            indicator.level = .statusBar
-            indicator.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-            indicator.backgroundColor = .clear
-            indicator.isOpaque = false
-            indicator.hasShadow = false
-            indicator.appearance = NSAppearance(named: .darkAqua)
-            indicator.ignoresMouseEvents = true
-            indicator.isReleasedWhenClosed = false
-            indicator.contentView = RestingNotchView(geometry: layout)
-            indicator.orderFrontRegardless()
-            indicators.append(indicator)
+    /// Reconciles one wing window per display in place. Wings are created once
+    /// and stay ordered in, so opening and collapsing never order a window.
+    private func refreshIndicators(animated: Bool = false) {
+        let layouts = NSScreen.screens.map(geometry)
+        while indicators.count > layouts.count { indicators.removeLast().orderOut(nil) }
+        for (index, layout) in layouts.enumerated() {
+            if index == indicators.count { indicators.append(makeIndicator()) }
+            let indicator = indicators[index]
+            if (indicator.contentView as? RestingNotchView)?.matches(layout) != true {
+                indicator.setFrame(layout.indicator, display: false)
+                indicator.contentView = RestingNotchView(geometry: layout)
+            }
+        }
+        presentIndicators(panel.isVisible ? .covering : .closed, animated: animated)
+        for indicator in indicators where !indicator.isVisible {
+            // A wing added while the note is open must not draw over it.
+            if panel.isVisible { indicator.order(.below, relativeTo: panel.windowNumber) }
+            else { indicator.orderFrontRegardless() }
+        }
+    }
+    private func makeIndicator() -> NSPanel {
+        let indicator = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        indicator.level = NotchPresenter.windowLevel
+        indicator.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        indicator.backgroundColor = .clear
+        indicator.isOpaque = false
+        indicator.hasShadow = false
+        indicator.animationBehavior = .none
+        indicator.hidesOnDeactivate = false
+        indicator.appearance = NSAppearance(named: .darkAqua)
+        indicator.ignoresMouseEvents = true
+        indicator.isReleasedWhenClosed = false
+        return indicator
+    }
+    private func presentIndicators(_ note: RestingWing.Note, animated: Bool) {
+        let fade = RestingWing.fadeDuration(animationSpeed: presenter.animationSpeed,
+                                           reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        for indicator in indicators {
+            guard let wing = indicator.contentView as? RestingNotchView else { continue }
+            let state = RestingWing.state(note: note, hostsNote: presenter.geometry.map { wing.matches($0) } ?? false)
+            wing.setFrogAlpha(state.frogAlpha, fade: animated && state == .resting ? fade : nil)
+            if indicator.alphaValue == state.windowAlpha { continue }
+            guard animated else { indicator.alphaValue = state.windowAlpha; continue }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = fade
+                indicator.animator().alphaValue = state.windowAlpha
+            }
         }
     }
     private func setAnimationSpeed(_ rate: Double) {
@@ -1227,8 +1261,12 @@ extension AppDelegate {
             try check(indicator.frame == geometry(display).indicator && indicator.ignoresMouseEvents,
                       "Left wing did not follow display geometry or became click-intercepting")
         }
+        let wings = indicators
+        func wingsPersist() -> Bool { indicators.elementsEqual(wings, by: ===) && indicators.allSatisfy(\.isVisible) }
+        try await waitForSmoke { self.indicators.allSatisfy { ($0.contentView as? RestingNotchView)?.frogAlpha == 1 && $0.alphaValue == 1 } }
         let rapidOpen = Task { await openNote() }
         try await waitForSmoke { self.presenter.phase == .expanding }
+        try check(wingsPersist(), "Resting wing was ordered out or rebuilt while opening")
         let rapidClose = await closeNote()
         await rapidOpen.value
         try check(rapidClose && !panel.isVisible, "Close during opening did not wait and save")
