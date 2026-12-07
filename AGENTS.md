@@ -61,6 +61,12 @@ never note text, URLs or attribute values. Images are enabled only in the
 explicitly double-marked RAM/no-login Image Candidate. Normal builds remain
 Source fallback for images until actual WebKit/native/disk and manual gates
 pass. Read Docs/IMAGE-SUPPORT-IMPLEMENTATION.md before changing this boundary.
+Opening an image-enabled .md note asks for its folder grant when none resolves
+(ImageFolderOpenRequest): required for notes that already reference managed
+images (declining cancels the open), offered once per note and session on
+Choose File/New File otherwise (declining defers to on-demand insertion, and
+declining there rejects the insertion). Granting stores a bookmark only; never
+create the .assets folder before the first image is published.
 Keep source/ProseMirror/Swift managed-reference admission aligned, independent
 folder grants, FD/no-follow/hash/exclusive publication, publication-before-insert,
 mapped pending decorations, capability-only previews and current-source portable

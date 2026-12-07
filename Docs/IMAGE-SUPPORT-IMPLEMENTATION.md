@@ -21,6 +21,8 @@ fetched: the toolbar change landed as 41c64fa, with a tree identical to baseline
 | --- | --- |
 | Choose Image | Existing native File/settings actions; select one static PNG/JPEG/TIFF, normalized to immutable PNG without downsampling |
 | Raw image paste | Only the File supplied by the paste event; preflight before encoding, separate bounded one-shot base64 message, native revalidation and worker-side decoding |
+| Opening a note | With no resolvable folder grant: a note that already references managed images asks for its folder and does not open if declined; any other note chosen with Choose File or New File is offered the grant once per session, and declining just defers to insertion time. Granting stores a bookmark only; the .assets folder is created by the first image |
+| Declined at insertion | Paste or Choose Image asks for the folder; declining rejects the insertion without changing text or selection |
 | Untitled note | Clear pending File/bytes, offer Save As, then require repeating insertion; no busy gate held across nested Save As |
 | Source / .txt / code-block target | Explain the rich-Markdown/context requirement; no implicit conversion or content replacement |
 | Description | Native camera-parented sheet edits alt text only; title remains independent; stale selection/revision refused |

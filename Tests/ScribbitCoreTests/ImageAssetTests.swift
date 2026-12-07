@@ -562,3 +562,15 @@ extension ImageAssetTests {
         }
     }
 }
+
+extension ImageAssetTests {
+    @Test func openTimeScanFindsManagedImageReferences() {
+        let hash=String(repeating:"a",count:64)
+        #expect(ManagedImageReference.appearsManaged(in:"x ![a](Note.assets/\(hash).png) y"))
+        #expect(ManagedImageReference.appearsManaged(in:"<img src=\"My%20Note.assets/\(hash).png\">"))
+        for plain in ["plain text", "commit \(hash)", "![a](pics/\(hash).png)", "![a](Note.assets/\(hash).jpg)",
+                      "![a](Note.assets/\(String(repeating:"A",count:64)).png)", "Note.assets/\(String(hash.dropLast())).png"] {
+            #expect(!ManagedImageReference.appearsManaged(in:plain))
+        }
+    }
+}

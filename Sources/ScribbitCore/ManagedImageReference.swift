@@ -80,6 +80,22 @@ public struct ManagedImageReference: Hashable, Sendable {
         }
         return false
     }
+    /// Open-time check: does this source contain something shaped like a
+    /// managed image reference ("<root>assets/<64 lowercase hex>.png")? Used to
+    /// require the folder grant before opening. A false positive only asks for
+    /// access; it never grants or creates anything.
+    public static func appearsManaged(in source: String) -> Bool {
+        let bytes = Array(source.utf8), suffix = Array("assets/".utf8), png = Array(".png".utf8)
+        func isHex(_ byte: UInt8) -> Bool { (48...57).contains(byte) || (97...102).contains(byte) }
+        var index = suffix.count
+        while index + 64 + png.count <= bytes.count {
+            if bytes[index - 1] == 47, bytes[(index - suffix.count)..<index].elementsEqual(suffix),
+               bytes[index..<(index + 64)].allSatisfy(isHex),
+               bytes[(index + 64)..<(index + 64 + png.count)].elementsEqual(png) { return true }
+            index += 1
+        }
+        return false
+    }
     public static func == (left: Self, right: Self) -> Bool { left.root == right.root && left.hash == right.hash }
     public func hash(into hasher: inout Hasher) { hasher.combine(root); hasher.combine(hash) }
 }
