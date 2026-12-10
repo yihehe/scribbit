@@ -139,10 +139,12 @@ Display-change notifications reconcile indicators in place and reposition a visi
 editor without touching the current text.
 
 Hover-close retention is intentionally separate from the exact contour used by
-outside-click handling. An open surface has a display-clamped 48-point horizontal
-and 24-point bottom grace region. The native window, closed trigger and visible
+outside-click handling. An open surface has a display-clamped grace region: the configured
+safe margin (default 48 points) at the sides and half of it below. The native window, closed trigger and visible
 mask are unchanged; outside clicks in that region still intentionally close.
-The existing 180 ms delayed close and modal/pin/drag/save protections are unchanged.
+Outside it, `DismissMeter` (ScribbitCore) fills at a rate that grows with
+distance and the app schedules a single deadline per pointer event, with no
+polling. Modal/pin/drag/save protections reset the meter.
 
 ## Persistence and transaction limits
 

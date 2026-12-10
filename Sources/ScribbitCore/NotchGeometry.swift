@@ -52,17 +52,29 @@ public struct NotchGeometry: Equatable {
     }
     /// A pointer-only grace area around the open surface. This does not change
     /// the closed trigger, visible contour, native window, or click hit testing.
-    public var hoverRetentionFrame: CGRect {
+    /// `margin` applies at the sides, half as deep below.
+    public func hoverRetentionFrame(margin: CGFloat) -> CGRect {
         let surface = CGRect(x: screen.midX - expandedSize.width / 2,
                              y: screen.maxY - expandedSize.height,
                              width: expandedSize.width, height: expandedSize.height)
-        return surface.insetBy(dx: -48, dy: -24).intersection(screen)
+        return surface.insetBy(dx: -margin, dy: -margin / 2).intersection(screen)
     }
-    public func hoverRetentionContains(_ point: CGPoint) -> Bool {
-        let frame = hoverRetentionFrame
+    public var hoverRetentionFrame: CGRect { hoverRetentionFrame(margin: DismissZone.standard.margin) }
+    public func hoverRetentionContains(_ point: CGPoint, margin: CGFloat = DismissZone.standard.margin) -> Bool {
+        let frame = hoverRetentionFrame(margin: margin)
         // Include the physical screen's exact top edge like triggerContains.
         return !frame.isNull && point.x >= frame.minX && point.x <= frame.maxX
             && point.y >= frame.minY && point.y <= frame.maxY
+    }
+    /// Straight-line points from `point` to the nearest edge of the grace
+    /// area; zero inside it. Feeds the hover dismiss meter.
+    public func hoverRetentionDistance(_ point: CGPoint, margin: CGFloat = DismissZone.standard.margin) -> CGFloat {
+        if hoverRetentionContains(point, margin: margin) { return 0 }
+        let frame = hoverRetentionFrame(margin: margin)
+        guard !frame.isNull else { return .infinity }
+        let dx = max(frame.minX - point.x, 0, point.x - frame.maxX)
+        let dy = max(frame.minY - point.y, 0, point.y - frame.maxY)
+        return max(.leastNonzeroMagnitude, (dx * dx + dy * dy).squareRoot())
     }
     /// Reserve the spring overshoot once, never resize the window on each frame.
     public func panelFrame() -> CGRect {

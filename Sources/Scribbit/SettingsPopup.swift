@@ -34,6 +34,7 @@ struct SettingsPopupView: View {
     let loginChanged: () -> Void
     let speedChanged: (Double) -> Void
     let hoverDelayChanged: (Double) -> Void
+    let dismissZoneChanged: (DismissZone) -> Void
     var noteHeightChanged: (Double) -> Void = { _ in }
     let about: () -> Void
     let quit: () -> Void
@@ -94,6 +95,9 @@ struct SettingsPopupView: View {
                 .controlSize(.small)
                 .accessibilityLabel("Hover delay before opening")
                 .accessibilityIdentifier("hoverDelaySlider")
+            Text("Close when pointer leaves").padding(.top, 10)
+            DismissZoneSlider(zone: model.dismissZone, changed: dismissZoneChanged)
+                .padding(.top, 4)
             valueRow("Animation speed", AnimationSpeed.label(model.animationSpeed)).padding(.top, 10)
             Slider(value: Binding(get: { model.animationSpeed }, set: speedChanged),
                    in: AnimationSpeed.range, step: 0.25)

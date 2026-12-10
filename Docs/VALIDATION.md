@@ -1,5 +1,37 @@
 # Validation record
 
+## Distance-scaled hover dismissal — December 10, 2026
+
+A hover-opened note no longer closes on a fixed 180 ms timer once the pointer
+leaves the grace area. Past a safe margin, a dismiss meter fills at a rate that
+grows with distance from the note: 0.9 s just past the margin, 0.4 s halfway to
+the full-speed point and 0.12 s from it on, linear in between. Time already
+spent far away still counts after coming back closer. Re-entering the grace area
+empties the meter, and typing in the note holds it for 1 s. The meter is event
+driven: each pointer event integrates the time since the previous one and
+reschedules a single deadline, with no polling. Pin, drag, settings, dialogs,
+menus, busy and closing states reset it. Clicking outside and Escape are
+unchanged.
+
+**Close when pointer leaves** in the settings popup is one 0–400 pt track with
+two handles, in 8 pt steps: the safe margin (default 48 pt at the sides, half
+below, as before) and the full-speed point (default 352 pt). Dragging the margin
+to the far end means click outside only. Dragging full speed onto the margin
+closes at full speed as soon as the pointer is past it. Reset restores the
+defaults.
+
+| Check | Evidence |
+| --- | --- |
+| Swift/native/filesystem | 243 tests in 35 suites pass. New `HoverDismissalTests` cover zone snapping and track ends, the curve and its scaling with the ramp, staying put, time carried over from far away, fling versus drift, typing hold, click outside only, and the half-depth margin below the note. `HoverSettingsTests` checks the stored zone is normalized and reset |
+| Offline CI / shell | Python CI tests and three shell runner contracts pass; `git diff --check` clean |
+| Signed build | `Scripts/build-app.sh` produced build/Scribbit.app |
+| Native GUI | Full native suite PASS (17 markers). `HOVER_RETENTION` now also checks that a point just outside does not close within 400 ms, that returning empties the meter, and that a margin at the far end never closes on exit. An earlier run that the user interrupted failed once at "New file inherited another file's position"; the rerun passed unchanged |
+| Actual WebKit, real controller | Full rich suite PASS (25 markers) |
+| Manual | The user tried the meter and the two-handle track in the candidate build |
+
+Logs: build/smoke-native/ and build/smoke-rich/. No real notes, preferences or
+clipboard were read.
+
 ## Persistent resting wing — December 7, 2026
 
 The resting frog wing no longer pops in and out around the open and collapse

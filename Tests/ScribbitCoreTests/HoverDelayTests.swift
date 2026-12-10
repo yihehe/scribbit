@@ -43,7 +43,7 @@ struct HoverDelayTests {
     }
 
     @Test func entryPreferenceDoesNotChangeOtherClocks() {
-        #expect(NotchMotion.exitDelay == 0.18)
+        #expect(DismissMeter.secondsToClose(distance: DismissZone.standard.ramp, ramp: DismissZone.standard.ramp) == 0.12)
         #expect(NotchMotion.revealDuration == 0.45)
         #expect(NotchMotion.departureDuration == 0.16)
         #expect(AnimationSpeed.duration(0.44, rate: 2) == 0.22)

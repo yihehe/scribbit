@@ -40,6 +40,20 @@ struct HoverSettingsTests {
         #expect(settings.noteHeight == NoteHeight.defaultValue)
     }
 
+    @Test @MainActor func dismissZoneIsStoredNormalizedAndReset() {
+        let settings = AppSettings(isolated: true)
+        #expect(settings.dismissZone == .standard)
+        settings.dismissZone = DismissZone(margin: 77, fullSpeed: 121)
+        #expect(settings.dismissZone.margin == 80 && settings.dismissZone.fullSpeed == 120)
+        settings.dismissZone = DismissZone(margin: 400, fullSpeed: 0)
+        #expect(!settings.dismissZone.closesOnExit)
+        #expect(settings.hoverDelay == HoverDelay.defaultValue && settings.animationSpeed == 1
+                && settings.noteHeight == NoteHeight.defaultValue)
+        settings.reset()
+        #expect(settings.dismissZone == .standard)
+        #expect(AppSettings(isolated: true).dismissZone == .standard)
+    }
+
     @Test @MainActor func hoverPreferenceDoesNotChangeOtherSettings() {
         let settings = AppSettings(isolated: true)
         settings.animationSpeed = 1.75

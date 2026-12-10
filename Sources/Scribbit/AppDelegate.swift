@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         super.init()
         model.animationSpeed = settings.animationSpeed
         model.hoverDelay = settings.hoverDelay
+        model.dismissZone = settings.dismissZone
         model.noteHeight = settings.noteHeight
         model.captureEditor = { [weak self] inspection in
             guard let self else { return nil }
@@ -55,8 +56,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var presenter: NotchPresenter!
     private var closing = false
     private var openedByHover = false
-    private var pointerInsideSurface = true
     private var exitWork: DispatchWorkItem?
+    private lazy var dismissMeter = DismissMeter(zone: model.dismissZone)
+    private var lastTypingTime = -Double.infinity
     private let popupState = SettingsPopupState()
     private let settingsPopover = NSPopover()
     private var settingsPresented = false
@@ -222,6 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             loginChanged: { [weak self] in self?.toggleLogin() },
             speedChanged: { [weak self] rate in self?.setAnimationSpeed(rate) },
             hoverDelayChanged: { [weak self] delay in self?.setHoverDelay(delay) },
+            dismissZoneChanged: { [weak self] zone in self?.setDismissZone(zone) },
             noteHeightChanged: { [weak self] height in self?.setNoteHeight(height) },
             about: { [weak self] in self?.about() },
             quit: { [weak self] in self?.quit() },
@@ -276,6 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseUp, .leftMouseDown, .rightMouseDown, .keyDown], handler: { [weak self] event in
             guard let self else { return event }
             if [.mouseMoved, .leftMouseDragged, .leftMouseUp].contains(event.type) { self.pointerMoved() }
+            if event.type == .keyDown, event.keyCode != 53, event.window === self.panel { self.lastTypingTime = event.timestamp }
             if event.type == .keyDown, event.keyCode == 53, self.settingsPresented {
                 self.settingsPopover.performClose(nil); return nil
             }
@@ -291,7 +295,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
     }
     private func pointerMoved() {
-        guard !presentingDialog, !trackingMenu, !settingsPresented, !model.isBusy, !closing else { return }
+        guard !presentingDialog, !trackingMenu, !settingsPresented, !model.isBusy, !closing else {
+            // Time spent held by UI must never count toward a hover close.
+            if panel.isVisible { dismissMeter.reset() }
+            return
+        }
         if panel.isVisible { trackOpenPointer(); return }
         let candidate = target(at: self.pointerLocation)
         if candidate != hover.target { dwell?.cancel(); dwell = nil }
@@ -313,34 +321,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         DispatchQueue.main.asyncAfter(deadline: .now() + model.hoverDelay, execute: work)
     }
     private func retainsHover(at point: CGPoint) -> Bool {
-        presenter.contains(point) || presenter.geometry?.hoverRetentionContains(point) == true
+        presenter.contains(point) || presenter.geometry?.hoverRetentionContains(point, margin: model.dismissZone.margin) == true
     }
     private func trackOpenPointer() {
         guard !presenter.isTransitioning else { return }
-        let inside = retainsHover(at: self.pointerLocation)
-        if inside { exitWork?.cancel(); exitWork = nil }
-        let changed = inside != pointerInsideSurface
-        pointerInsideSurface = inside
-        guard changed || exitWork == nil,
-              NotchInteraction.closesOnExit(openedByHover: openedByHover, pinned: model.pinned, inside: inside,
-                heldByUI: presentingDialog || trackingMenu || settingsPresented, busy: model.isBusy || closing,
-                dragging: NSEvent.pressedMouseButtons != 0) else { return }
+        let point = self.pointerLocation
+        let inside = retainsHover(at: point)
+        exitWork?.cancel(); exitWork = nil
+        guard exitAllowed(inside: inside) else { dismissMeter.reset(); return }
+        guard let remaining = updateDismissMeter(at: point) else { return }
+        scheduleExit(after: remaining)
+    }
+    private func exitAllowed(inside: Bool) -> Bool {
+        NotchInteraction.closesOnExit(openedByHover: openedByHover, pinned: model.pinned, inside: inside,
+            heldByUI: presentingDialog || trackingMenu || settingsPresented, busy: model.isBusy || closing,
+            dragging: NSEvent.pressedMouseButtons != 0)
+    }
+    /// Feeds the dismiss meter the pointer's distance past the grace area.
+    /// Returns seconds until it is full, or nil when it will not fill.
+    private func updateDismissMeter(at point: CGPoint) -> Double? {
+        let distance = presenter.geometry?.hoverRetentionDistance(point, margin: model.dismissZone.margin) ?? .infinity
+        return dismissMeter.update(distance: distance, at: ProcessInfo.processInfo.systemUptime,
+                                   heldUntil: lastTypingTime + DismissMeter.typingHold)
+    }
+    private func scheduleExit(after seconds: Double) {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             // A fired deadline is no longer pending, even if pin/drag/busy
             // prevents closing. Otherwise later movement outside cannot retry.
             self.exitWork = nil
-            guard NotchInteraction.closesOnExit(openedByHover: self.openedByHover,
-                pinned: self.model.pinned, inside: self.retainsHover(at: self.pointerLocation),
-                heldByUI: self.presentingDialog || self.trackingMenu || self.settingsPresented,
-                busy: self.model.isBusy || self.closing,
-                dragging: NSEvent.pressedMouseButtons != 0) else { return }
+            let point = self.pointerLocation
+            guard self.exitAllowed(inside: self.retainsHover(at: point)) else { self.dismissMeter.reset(); return }
+            // Typing since scheduling holds the meter: wait out the rest.
+            guard let remaining = self.updateDismissMeter(at: point) else { return }
+            if remaining > 0.005 { self.scheduleExit(after: remaining); return }
             Task { await self.closeNote() }
         }
-        if exitWork == nil {
-            exitWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + NotchMotion.exitDelay, execute: work)
-        }
+        exitWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+    private func setDismissZone(_ zone: DismissZone) {
+        let normalized = DismissZone(margin: zone.margin, fullSpeed: zone.fullSpeed)
+        guard model.dismissZone != normalized else { return }
+        settings.dismissZone = normalized
+        model.dismissZone = settings.dismissZone
+        dismissMeter.zone = model.dismissZone
+        dismissMeter.reset()
     }
 
     private func outsideClick() {
@@ -422,7 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         // Make-before-break: this display's wing stays put under the panel.
         presentIndicators(.arriving, animated: true)
         openedByHover = fromHover
-        pointerInsideSurface = true
+        dismissMeter.reset()
         // The note is restored while the panel is still hidden. Lay it out and
         // hand its editor the keyboard before the notch starts to open: a
         // completed hover or menu open is an editing intent, so typing must not
@@ -1034,12 +1060,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         model.animationSpeed = settings.animationSpeed
         presenter.animationSpeed = settings.animationSpeed
         model.hoverDelay = settings.hoverDelay
+        model.dismissZone = settings.dismissZone
+        dismissMeter.zone = model.dismissZone; dismissMeter.reset()
         model.noteHeight = settings.noteHeight
         dwell?.cancel(); dwell = nil
         exitWork?.cancel(); exitWork = nil
         hover = HoverGate()
         openedByHover = false
-        pointerInsideSurface = true
+        dismissMeter.reset()
         refreshPopupState()
         refreshIndicators()
         if let richEditor { await prepareRichEditor(richEditor, url: nil) }
@@ -1280,7 +1308,7 @@ extension AppDelegate {
         pointerMoved()
         try await waitForSmoke { self.presenter.phase == .expanded && self.model.isOpen }
         try check(openedByHover, "Dwell did not produce hover-opened state")
-        let retention = geometry(display).hoverRetentionFrame
+        let retention = geometry(display).hoverRetentionFrame(margin: model.dismissZone.margin)
         let grace = CGPoint(x: retention.minX + 4, y: retention.midY)
         try check(!presenter.contains(grace) && retainsHover(at: grace),
                   "Hover grace fixture was not outside the actual surface")
@@ -1294,6 +1322,24 @@ extension AppDelegate {
         try await Task.sleep(nanoseconds: 220_000_000)
         try check(model.isOpen && panel.isVisible && exitWork == nil,
                   "Returning to the grace area did not cancel pending dismissal")
+        // Dismiss meter: just past the grace area is slow, far away is fast.
+        let nearby = CGPoint(x: retention.minX - 20, y: retention.midY)
+        try check(!retainsHover(at: nearby) && display.frame.contains(nearby), "Nearby fixture was not just outside the grace area")
+        testPointer = nearby; pointerMoved()
+        try check(exitWork != nil, "Leaving the grace area did not start the dismiss meter")
+        try await Task.sleep(nanoseconds: 400_000_000)
+        try check(model.isOpen && panel.isVisible, "A small overshoot past the grace area closed the note too quickly")
+        testPointer = grace; pointerMoved()
+        try check(exitWork == nil && dismissMeter.fill == 0, "Returning to the grace area did not empty the dismiss meter")
+        // Safe margin at the far end: click outside only.
+        setDismissZone(DismissZone(margin: DismissZone.trackLength, fullSpeed: DismissZone.trackLength))
+        try check(settings.dismissZone == model.dismissZone && !model.dismissZone.closesOnExit,
+                  "Dismiss zone setting and model did not stay synchronized")
+        testPointer = outside; pointerMoved()
+        try await Task.sleep(nanoseconds: 400_000_000)
+        try check(model.isOpen && panel.isVisible && exitWork == nil, "Click outside only still closed on pointer exit")
+        testPointer = grace; pointerMoved()
+        setDismissZone(.standard)
         // Grace is not an invisible click target: an intentional outside click
         // still saves/closes using the real contour rather than the buffer.
         outsideClick()
@@ -1301,7 +1347,7 @@ extension AppDelegate {
         try check(!panel.isVisible, "Hover grace area swallowed an outside click")
         testPointer = inside; pointerMoved()
         try await waitForSmoke { self.presenter.phase == .expanded && self.model.isOpen }
-        print("HOVER_RETENTION_SMOKE_PASS: outside-contour grace, delayed-close cancellation, unchanged outside-click behavior")
+        print("HOVER_RETENTION_SMOKE_PASS: outside-contour grace, delayed-close cancellation, slow nearby dismiss meter, click-outside-only zone, unchanged outside-click behavior")
         settingsAction()
         try await waitForSmoke { self.settingsPresented && self.settingsPopover.isShown }
         testPointer = outside; pointerMoved()
