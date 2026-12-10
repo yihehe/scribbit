@@ -191,6 +191,7 @@ These are not claimed as passed by unit tests or screenshots.
 | Hover delay preference | Set Hover to open to 0 ms, 50 ms, 500 ms and 1000 ms; close/reenter; quit/relaunch | Entry wait changes and persists; animation and exit behavior do not change |
 | Accidental entry | At a nonzero delay, cross the trigger before its dwell completes | No editor; 0 ms intentionally skips the dwell filter |
 | Reentry suppression | Open, Escape with pointer still in trigger | Stays hidden until leave and reenter |
+| Return during close | Open via hover, fling away, move straight back under the notch | Reopens as soon as the collapse ends, without leaving again |
 | Alternative open | Reopen running Scribbit from Finder/Spotlight; expand chevron/use VoiceOver on gear | Surface opens with the same file or RAM-only untitled draft; no menu-bar status icon |
 | Bottom disclosure | Toggle chevron open and closed, also at 0.5× speed; inspect/copy path; click pin/preview; edit/undo/select before/after | Slides from behind the footer both ways without a visible editor jump; icon buttons, not checkboxes; selected appearance/accessible On/Off state; full path and gear inside section only; same native editor/source/history |
 | Footer branding | Inspect source/preview/untitled with disclosure collapsed/expanded, and closed-wing preference on/off | Small frog/Scribbit mark stays at bottom-left of open surface; centered chevron and Cmd-comma still work; 8-point gap above logo/control row; optional closed wing remains independent |

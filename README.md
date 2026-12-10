@@ -111,7 +111,8 @@ A hover-opened note stays open while the pointer is within a safe margin of it
 (48 pt at the sides, half that below). Past the margin a dismiss meter fills:
 slowly just outside, faster the further away the pointer goes, so a slip stays
 open and a fling closes almost at once. Moving back inside empties the meter,
-and typing in the note holds it for a second. Expand the chevron and enable **Pin note open** to keep it open while writing. An explicitly opened
+and typing in the note holds it for a second. Moving back under the notch while
+it is still closing reopens it as soon as the collapse ends. Expand the chevron and enable **Pin note open** to keep it open while writing. An explicitly opened
 note does not close merely because the pointer is elsewhere. Both hover and
 explicit openings focus the editor, so typing resumes at the restored position
 without a click. A completed hover dwell therefore moves keyboard focus from
