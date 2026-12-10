@@ -136,7 +136,9 @@ through Finder/Spotlight reveals the surface as a non-hover alternative. The
 expanded gear and collapsed chevron are native accessible buttons;
 Command-comma uses the normal application menu.
 Display-change notifications reconcile indicators in place and reposition a visible
-editor without touching the current text.
+editor without touching the current text. Each resting wing compares its actual window
+frame, not just its layout, and returns to its notch whenever its window is
+moved or changes screen, because macOS can move it while displays reconfigure.
 
 Hover-close retention is intentionally separate from the exact contour used by
 outside-click handling. An open surface has a display-clamped grace region: the configured

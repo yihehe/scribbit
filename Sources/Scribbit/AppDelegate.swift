@@ -770,9 +770,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             if index == indicators.count { indicators.append(makeIndicator()) }
             let indicator = indicators[index]
             if (indicator.contentView as? RestingNotchView)?.matches(layout) != true {
-                indicator.setFrame(layout.indicator, display: false)
                 indicator.contentView = RestingNotchView(geometry: layout)
             }
+            // Check the window too, not just the layout: macOS can move it while
+            // displays reconfigure even when this display's layout is unchanged.
+            if indicator.frame != layout.indicator { indicator.setFrame(layout.indicator, display: false) }
         }
         presentIndicators(panel.isVisible ? .covering : .closed, animated: animated)
         for indicator in indicators where !indicator.isVisible {
@@ -793,6 +795,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         indicator.appearance = NSAppearance(named: .darkAqua)
         indicator.ignoresMouseEvents = true
         indicator.isReleasedWhenClosed = false
+        // A wing is pinned to its notch. If anything else moves it (macOS does
+        // while displays are added, removed or rearranged), put it back.
+        for name in [NSWindow.didMoveNotification, NSWindow.didChangeScreenNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: indicator, queue: .main) { [weak indicator] _ in
+                MainActor.assumeIsolated {
+                    guard let indicator, let wing = (indicator.contentView as? RestingNotchView)?.wingFrame,
+                          indicator.frame != wing else { return }
+                    indicator.setFrame(wing, display: false)
+                }
+            })
+        }
         return indicator
     }
     private func presentIndicators(_ note: RestingWing.Note, animated: Bool) {
@@ -1288,6 +1301,15 @@ extension AppDelegate {
         for (indicator, display) in zip(indicators, NSScreen.screens) {
             try check(indicator.frame == geometry(display).indicator && indicator.ignoresMouseEvents,
                       "Left wing did not follow display geometry or became click-intercepting")
+        }
+        // macOS can move wing windows while displays reconfigure; they must
+        // return to their notch rather than stay where they were pushed.
+        if let wing = indicators.first {
+            let home = wing.frame
+            wing.setFrameOrigin(CGPoint(x: home.minX + 37, y: home.minY - 211))
+            try await waitForSmoke { wing.frame == home }
+            screensChanged()
+            try check(wing.frame == home && wing.isVisible, "Resting wing moved or hid after a display change")
         }
         let wings = indicators
         func wingsPersist() -> Bool { indicators.elementsEqual(wings, by: ===) && indicators.allSatisfy(\.isVisible) }
