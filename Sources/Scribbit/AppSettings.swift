@@ -14,7 +14,7 @@ final class AppSettings {
     /// (images need no folder grant) are retired; Reset still clears values
     /// left by older versions.
     func reset() {
-        for key in ["noteBookmark", "imageFolderBookmarks", "didOfferLogin", "showNotchIndicator", "animationSpeed", "hoverDelay", "noteHeight"] {
+        for key in ["noteBookmark", "imageFolderBookmarks", "didOfferLogin", "showNotchIndicator", "animationSpeed", "hoverDelay", "noteHeight", "dismissMargin", "dismissFullSpeed"] {
             if let defaults { defaults.removeObject(forKey: key) }
             else { memory.removeValue(forKey: key) }
         }
@@ -40,6 +40,16 @@ final class AppSettings {
     var hoverDelay: Double {
         get { HoverDelay.normalized(value("hoverDelay") as? Double ?? HoverDelay.defaultValue) }
         set { set(HoverDelay.normalized(newValue), key: "hoverDelay") }
+    }
+    var dismissZone: DismissZone {
+        get {
+            DismissZone(margin: CGFloat(value("dismissMargin") as? Double ?? Double(DismissZone.standard.margin)),
+                        fullSpeed: CGFloat(value("dismissFullSpeed") as? Double ?? Double(DismissZone.standard.fullSpeed)))
+        }
+        set {
+            let zone = DismissZone(margin: newValue.margin, fullSpeed: newValue.fullSpeed)
+            set(Double(zone.margin), key: "dismissMargin"); set(Double(zone.fullSpeed), key: "dismissFullSpeed")
+        }
     }
     var noteHeight: Double {
         get { NoteHeight.normalized(value("noteHeight") as? Double ?? NoteHeight.defaultValue) }

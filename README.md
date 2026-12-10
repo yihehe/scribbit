@@ -96,6 +96,7 @@ target, not the symlink itself. Create does not truncate an existing file.
 | Bottom chevron | Expand/collapse file information/full path, pin/editor mode, and settings gear; collapsed on each open |
 | Settings → Animation speed | Persisted 0.5×–2× playback rate in 0.25× steps; 1× keeps the reference motion profile |
 | Settings → Hover to open | Persisted 0–1000 ms entry delay in 50 ms steps; default 100 ms |
+| Settings → Close when pointer leaves | Persisted track with two handles, 0–400 pt in 8 pt steps: the safe margin (default 48 pt) and where closing reaches full speed (default 352 pt). Margin at the far end is click outside only; full speed on the margin closes as soon as the pointer is past it |
 | Settings → Note height | Persisted 280–860 pt open content height in 20 pt steps; default 460 pt, capped to the screen, applied live |
 | Expanded section → Editor mode | Switch between editable rich Markdown and source; conversion failure keeps the current draft |
 | Settings → Launch at Login | Enables/disables macOS Service Management registration |
@@ -106,8 +107,11 @@ footer row with the centered chevron, with a little breathing room above; it is
 branding, not another button.
 The optional closed-notch frog remains a separate setting.
 
-A hover-opened note collapses 180 ms after the pointer leaves; moving back cancels
-that dismissal. Expand the chevron and enable **Pin note open** to keep it open while writing. An explicitly opened
+A hover-opened note stays open while the pointer is within a safe margin of it
+(48 pt at the sides, half that below). Past the margin a dismiss meter fills:
+slowly just outside, faster the further away the pointer goes, so a slip stays
+open and a fling closes almost at once. Moving back inside empties the meter,
+and typing in the note holds it for a second. Expand the chevron and enable **Pin note open** to keep it open while writing. An explicitly opened
 note does not close merely because the pointer is elsewhere. Both hover and
 explicit openings focus the editor, so typing resumes at the restored position
 without a click. A completed hover dwell therefore moves keyboard focus from
@@ -148,8 +152,8 @@ during animation applies to the next transition. Hover delay is independent:
 use **Hover to open** in the settings popup to choose 0–1000 ms, in 50 ms
 steps. The default is 100 ms. Choose 0 ms to remove the entry wait; file loading
 and the opening animation still take their normal time. The setting affects only
-time spent over the trigger before opening, not the animation or the fixed
-180 ms exit delay. Changing a pending dwell cancels it and starts a fresh full
+time spent over the trigger before opening, not the animation or how a
+hover-opened note closes (**Close when pointer leaves**). Changing a pending dwell cancels it and starts a fresh full
 delay if the pointer remains eligible;
 it never bypasses the leave-and-reenter requirement after explicitly closing.
 Reduce Motion retains its fixed 140 ms fade and no spring/growth.

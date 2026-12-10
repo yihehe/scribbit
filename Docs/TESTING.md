@@ -139,7 +139,10 @@ Hover-retention geometry tests cover both side margins, bottom/top boundaries,
 unchanged closed trigger, small-display clipping and negative/vertical origins.
 The opt-in `HOVER_RETENTION_SMOKE_PASS` gate additionally checks that resting
 outside the visible contour stays open, returning to that grace region cancels
-a pending close, and an intentional outside click there still saves/closes.
+a pending close, a point just outside does not close within 400 ms, a margin
+at the far end of the track never closes on exit, and an intentional outside
+click there still saves/closes. `HoverDismissalTests` covers the meter curve,
+time carried over from far away, typing hold and track ends.
 
 The command sandbox can prevent `NSFileCoordinator` from contacting macOS's
 coordination service. In that environment, real disk tests return Cocoa error
@@ -185,7 +188,7 @@ These are not claimed as passed by unit tests or screenshots.
 | Check | Steps | Expected result |
 | --- | --- | --- |
 | Actual notch hover | Move into notch from another app, linger for configured delay | Editor opens below camera; default 100 ms; no permission prompt |
-| Hover delay preference | Set Hover to open to 0 ms, 50 ms, 500 ms and 1000 ms; close/reenter; quit/relaunch | Entry wait changes and persists; animation and 180 ms exit behavior do not change |
+| Hover delay preference | Set Hover to open to 0 ms, 50 ms, 500 ms and 1000 ms; close/reenter; quit/relaunch | Entry wait changes and persists; animation and exit behavior do not change |
 | Accidental entry | At a nonzero delay, cross the trigger before its dwell completes | No editor; 0 ms intentionally skips the dwell filter |
 | Reentry suppression | Open, Escape with pointer still in trigger | Stays hidden until leave and reenter |
 | Alternative open | Reopen running Scribbit from Finder/Spotlight; expand chevron/use VoiceOver on gear | Surface opens with the same file or RAM-only untitled draft; no menu-bar status icon |
@@ -198,7 +201,8 @@ These are not claimed as passed by unit tests or screenshots.
 | No-file settings | First launch/cancel selection, expand chevron or Cmd-comma | Choose/New, preferences and Quit reachable; no empty writable file substituted |
 | Animation speed | Use popup slider at 0.5×, 1×, 2×; quit/reopen; try Reduce Motion | Rate persists, shape/content stay synchronized, Reduce Motion remains short fade |
 | Native editing | Select, undo/redo, Cmd-F, paste, non-Latin IME, emoji | Correct source and focus, find bar usable |
-| Hover exit / pin | Open via hover, leave, reenter within 180 ms, then pin and leave | Reentry cancels; unpinned exit saves/collapses; pin holds surface |
+| Hover exit / pin | Open via hover; rest just outside, reenter; fling far away; then pin and leave | Nearby stays open about a second and reentry cancels; a fling closes almost at once; unpinned exit saves/collapses; pin holds surface |
+| Close when pointer leaves | Drag the safe margin to the far end; drag full speed onto the margin; reset settings | Far end never closes on exit; full speed closes in about 0.12 s past the margin; reset restores 48 / 352 pt |
 | Close paths | Edit distinct marker and try Cmd-Return, Escape, Cmd-W, outside click, switch app, normal Quit separately | Marker saved on every path |
 | No stale reopen | Close, edit file in another editor, reopen | External version is loaded |
 | Last edit position | Place caret/select text near end of long note; close/reopen by menu and hover; type without clicking; toggle preview | Position restored; unchanged source preserves viewport independently, changed source shows the caret; both open paths focus the editor and typing inserts/replaces at the restored position, in Source and rich modes, including a key pressed while the notch is still opening; nothing jumps or scrolls after it opens |

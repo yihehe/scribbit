@@ -23,8 +23,8 @@ Changing the rate during motion only affects subsequent transitions.
 | Content arrival | 0.45 s fade, opacity held at zero for first 35%; scale 0.86 to 1 about content top-center, cubic timing control points 0.22, 1, 0.36, 1 |
 | Departure | Outgoing source remains visible, fading for 0.16 s while the shape contracts; text is released only after dismissal completes |
 | Shape geometry | Shoulder capped at 14 pt, lower radius capped at 28 pt; native circular arcs |
-| Hover entry / exit | Configurable 0–1000 ms dwell in 50 ms steps, default 100 ms; fixed 180 ms exit delay; reentry cancels dismissal |
-| Open-surface pointer grace | Hover dismissal allows 48 pt beyond each horizontal edge and 24 pt below the open surface, clipped to its display. The closed trigger and actual click contour do not grow |
+| Hover entry / exit | Configurable 0–1000 ms dwell in 50 ms steps, default 100 ms. Exit is a dismiss meter past a configurable safe margin: 0.9 s just past it, 0.4 s halfway to the full-speed point, 0.12 s from it on, linear between; time already spent counts, reentry empties it, typing holds it for 1 s |
+| Open-surface pointer grace | Hover dismissal allows the safe margin (default 48 pt, 0–400 pt) beyond each horizontal edge and half that below the open surface, clipped to its display. The closed trigger and actual click contour do not grow |
 | Focus | Menu and completed hover openings restore the note and focus its editor at the restored selection before the opening animation starts; type without clicking, even while the notch is still expanding |
 | Reopen | Scroll offset and caret/selection are in place while the panel is still hidden; nothing scrolls, refocuses or moves once content is visible |
 | Pin | Keeps the note open across pointer exit, outside clicks, and app deactivation; Escape/Cmd-Return/Cmd-W/normal quit still save and close |
@@ -46,7 +46,7 @@ this exact profile or a ready-made notch presentation component.
 
 ```mermaid
 flowchart LR
-    Event[Mouse event] --> Intent[Configured entry dwell / 180 ms exit intent]
+    Event[Mouse event] --> Intent[Configured entry dwell / dismiss meter]
     Intent --> Session[Read fresh source or save dirty source]
     Session -->|success| Presenter[NotchPresenter]
     Session -->|save failure| Keep[Keep expanded editor and error]
@@ -66,8 +66,9 @@ flowchart LR
 - `NotchGeometry.panelFrame` is a top-attached reservation, including spring
   overshoot. The hosting view is laid out once inside that reservation.
 - `NotchGeometry.hoverRetentionFrame` is only a pointer grace region for an
-  already-open hover note. Both scheduling and the delayed callback use it, so
-  returning to the grace region cancels dismissal. Outside-click handling still
+  already-open hover note. `DismissMeter` integrates distance from it on each
+  pointer event and schedules one deadline; the deadline callback updates the
+  meter again, so returning to the grace region cancels dismissal. Outside-click handling still
   uses the visible contour; transparent buffer space never intercepts clicks.
 - `NotchContour` generates the shared shape for animation, hit-testing, screenshots,
   and the fixture-only animated preview. Transparent corners are not interaction targets.

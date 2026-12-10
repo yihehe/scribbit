@@ -243,6 +243,10 @@ authorization. Incognito: no external session/vault logging or activity uploads.
 - Open-note hover dismissal uses the separate display-clamped retention region,
   not the exact contour. Keep both its initial decision and delayed recheck in
   sync. Never reuse the grace region for closed entry or outside-click hit testing.
+- Hover exit uses the event-driven `DismissMeter` with one rescheduled deadline,
+  never a polling timer. Blocked states (pin, drag, settings/dialog/menu, busy,
+  closing) reset it. `DismissZone` is the only source of the margin and
+  full-speed point; keep the track ends meaning click outside only and full speed.
 - Entry dwell uses validated `HoverDelay`, default 100 ms, range 0–1000 ms in
   50 ms steps. Zero removes the wait, not queued-work eligibility checks.
   Keep it independent of exit/animation clocks. Delay changes may restart pending
