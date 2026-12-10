@@ -251,6 +251,10 @@ authorization. Incognito: no external session/vault logging or activity uploads.
   50 ms steps. Zero removes the wait, not queued-work eligibility checks.
   Keep it independent of exit/animation clocks. Delay changes may restart pending
   work but must not reset `HoverGate` or close-until-exit suppression.
+- Close-until-exit suppression applies only when a close begins with the pointer
+  over a notch. If it began elsewhere (hover dismiss, outside click), reaching a
+  notch during the close is a fresh entry: reopen when the close ends, counting
+  that time toward the hover delay.
   The slider lives in the settings popup. Isolated settings remain RAM-only.
 - Open content height uses validated `NoteHeight`, default 460 pt, range
   280–860 pt in 20 pt steps; `NotchGeometry` still caps it to the screen. The

@@ -1,5 +1,29 @@
 # Validation record
 
+## Reopen when returning during a close — December 10, 2026
+
+Moving back under the notch right after a hover dismissal did nothing until the
+pointer left and came back. Closing takes a moment (save, then the collapse), and
+pointer movement was ignored during it. When the close finished with the pointer
+under the notch, close-until-exit suppression applied as if it were an explicit
+close made there. Now suppression applies only when the close began with the
+pointer over a notch. Otherwise a notch reached during the close is a fresh
+entry: the note reopens when the collapse ends, and time spent there counts
+toward the hover delay. Escape or Cmd-W over the notch still needs leave and
+reenter. The collapse is not reversed mid-animation.
+
+| Check | Evidence |
+| --- | --- |
+| Swift/native/filesystem | 243 tests in 35 suites pass |
+| Offline CI / shell | 26 Python tests and three shell runner contracts pass; `git diff --check` clean |
+| Signed build | `Scripts/build-app.sh` produced build/Scribbit.app |
+| Native GUI | Full native suite PASS (17 markers), before and after rebasing onto #30. `HOVER_RETENTION` now dismisses by moving away, returns under the notch while closing and requires a hover reopen, then checks an explicit close over the notch still stays closed |
+| Actual WebKit, real controller | Before rebase: full rich suite PASS (25 markers) on rerun, after one failure at the known "First open did not focus the new web editor when its animation began" flake. After rebasing onto #30: three runs failed at that same launch-time check, which runs before any close and before this change can act. A control run of the #30 build, which passed earlier the same night, failed identically, so the desktop was not letting the freshly launched app become key. Every other rich check up to that point passed |
+| Manual | The user tried it in the candidate build and found it more responsive |
+
+Logs: build/smoke-native/, build/smoke-rich/ and build/smoke-rich-run1/ (failed
+runs after rebase). No real notes, preferences or clipboard were read.
+
 ## Resting wing after display changes — December 10, 2026
 
 After a second monitor was plugged in, the frog wing could stay stuck in the

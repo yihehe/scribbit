@@ -55,6 +55,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var panel: NotePanel!
     private var presenter: NotchPresenter!
     private var closing = false
+    /// Whether the pointer was over a notch when the current close began. Only
+    /// then must it leave and come back before hover can reopen.
+    private var closeStartedOverNotch = false
+    /// The notch the pointer moved under while the note was closing, and when.
+    private var reentry: (target: Int, since: Double)?
     private var openedByHover = false
     private var exitWork: DispatchWorkItem?
     private lazy var dismissMeter = DismissMeter(zone: model.dismissZone)
@@ -295,6 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
     }
     private func pointerMoved() {
+        if closing { trackReentry(); return }
         guard !presentingDialog, !trackingMenu, !settingsPresented, !model.isBusy, !closing else {
             // Time spent held by UI must never count toward a hover close.
             if panel.isVisible { dismissMeter.reset() }
@@ -306,7 +312,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         guard hover.move(to: candidate), let candidate else { return }
         scheduleDwell(for: candidate)
     }
-    private func scheduleDwell(for candidate: Int) {
+    /// While a note closes, remember a notch the pointer moves back under so
+    /// it can reopen as soon as the close finishes.
+    private func trackReentry() {
+        guard let candidate = target(at: pointerLocation) else {
+            reentry = nil
+            closeStartedOverNotch = false
+            return
+        }
+        if reentry?.target != candidate { reentry = (candidate, ProcessInfo.processInfo.systemUptime) }
+    }
+    private func scheduleDwell(for candidate: Int, after delay: Double? = nil) {
         dwell?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -318,7 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             Task { await self.openNote(on: screen, fromHover: true) }
         }
         dwell = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + model.hoverDelay, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (delay ?? model.hoverDelay), execute: work)
     }
     private func retainsHover(at point: CGPoint) -> Bool {
         presenter.contains(point) || presenter.geometry?.hoverRetentionContains(point, margin: model.dismissZone.margin) == true
@@ -528,6 +544,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         guard !presentingDialog else { return false }
         closing = true
         defer { closing = false }
+        closeStartedOverNotch = target(at: pointerLocation) != nil
+        reentry = nil
         settingsPopover.performClose(nil)
         exitWork?.cancel(); exitWork = nil
         await presenter.waitUntilSettled()
@@ -548,8 +566,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         model.clearClosedPresentation()
         richEditor?.releaseClosedDocument()
         dwell?.cancel(); dwell = nil
-        hover.suppressUntilExit()
-        if target(at: self.pointerLocation) == nil { _ = hover.move(to: nil) }
+        let candidate = target(at: self.pointerLocation)
+        if closeStartedOverNotch, candidate != nil {
+            // Closed while over the notch: leave and come back to reopen.
+            hover.suppressUntilExit()
+        } else {
+            // The pointer was elsewhere when the close began, so being under a
+            // notch now is a fresh entry. Time spent there during the collapse
+            // counts toward the hover delay.
+            _ = hover.move(to: nil)
+            if let candidate, hover.move(to: candidate) {
+                let waited = reentry?.target == candidate ? ProcessInfo.processInfo.systemUptime - reentry!.since : 0
+                scheduleDwell(for: candidate, after: max(0, model.hoverDelay - waited))
+            }
+        }
+        reentry = nil
         refreshIndicators(animated: true)
         return true
     }
@@ -1369,7 +1400,22 @@ extension AppDelegate {
         try check(!panel.isVisible, "Hover grace area swallowed an outside click")
         testPointer = inside; pointerMoved()
         try await waitForSmoke { self.presenter.phase == .expanded && self.model.isOpen }
-        print("HOVER_RETENTION_SMOKE_PASS: outside-contour grace, delayed-close cancellation, slow nearby dismiss meter, click-outside-only zone, unchanged outside-click behavior")
+        // Dismissed by moving away, then straight back under the notch while it
+        // is still closing: it reopens without leaving and coming back.
+        testPointer = outside; pointerMoved()
+        try await waitForSmoke { self.closing }
+        testPointer = inside; pointerMoved()
+        try await waitForSmoke { !self.closing && self.presenter.phase == .expanded && self.model.isOpen }
+        try check(openedByHover, "Moving back under the notch during the close did not reopen by hover")
+        // An explicit close while over the notch still needs leave and reenter.
+        _ = await closeNote()
+        pointerMoved()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        try check(!model.isOpen && dwell == nil, "Explicit close over the notch reopened without leaving")
+        testPointer = outside; pointerMoved()
+        testPointer = inside; pointerMoved()
+        try await waitForSmoke { self.presenter.phase == .expanded && self.model.isOpen }
+        print("HOVER_RETENTION_SMOKE_PASS: outside-contour grace, delayed-close cancellation, slow nearby dismiss meter, click-outside-only zone, unchanged outside-click behavior, reopen when returning during a close")
         settingsAction()
         try await waitForSmoke { self.settingsPresented && self.settingsPopover.isShown }
         testPointer = outside; pointerMoved()
