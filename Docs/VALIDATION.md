@@ -1,5 +1,27 @@
 # Validation record
 
+## Resting wing after display changes — December 10, 2026
+
+After a second monitor was plugged in, the frog wing could stay stuck in the
+middle of the built-in display. Since the persistent wing (#28), a display change
+only moved a wing when its computed layout had changed. macOS can move the wing
+window itself while displays reconfigure, and if that display's layout was
+unchanged the wing was never put back. Now refreshing the wings also compares
+each window's actual frame, and each wing returns to its notch whenever its
+window is moved or changes screen.
+
+| Check | Evidence |
+| --- | --- |
+| Swift/native/filesystem | 243 tests in 35 suites pass |
+| Offline CI / shell | 26 Python tests and three shell runner contracts pass; `git diff --check` clean |
+| Signed build | `Scripts/build-app.sh` produced build/Scribbit.app |
+| Native GUI | Full native suite PASS (17 markers). The shell lifecycle check now moves a wing away and requires it to return, then stay in place and visible after a display change |
+| Actual WebKit, real controller | Full rich suite PASS (25 markers) |
+| Manual | The user reported the stuck wing with a screenshot and tried the fix in the candidate build. Physical plug and unplug cannot be automated here |
+
+Logs: build/smoke-native/ and build/smoke-rich/. No real notes, preferences or
+clipboard were read.
+
 ## Distance-scaled hover dismissal — December 10, 2026
 
 A hover-opened note no longer closes on a fixed 180 ms timer once the pointer

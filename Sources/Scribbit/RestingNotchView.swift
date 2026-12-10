@@ -28,6 +28,7 @@ final class RestingNotchView: NSView {
         addSubview(icon)
     }
     required init?(coder: NSCoder) { nil }
+    var wingFrame: CGRect { layout.wing }
     func matches(_ geometry: NotchGeometry) -> Bool {
         layout.wing == geometry.indicator && layout.frog == geometry.indicatorIcon
     }
